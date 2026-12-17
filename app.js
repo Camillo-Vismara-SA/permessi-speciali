@@ -321,6 +321,7 @@ function parsePermitText(rawText) {
     // Autogru PRIMA di rimorchio/semirimorchio: sul documento è spesso
     // «macchina semovente» e nel testo compare anche «rimorchio» generico,
     // che altrimenti vinceva e categorizzava le autogru come rimorchi.
+    [/gru\s+(?:a\s+torre|da\s+cantiere)|turmdrehkran|grue\s+à\s+tour/i, "gru-torre"],
     [/auto[-\s]?gru|autogrù|gru\s+(?:semovente|mobile)|(?:macchina|veicolo|mezzo)\s+semovente|kranwagen|mobilkran|fahrzeugkran|autokran|grue\s+(?:mobile|automotrice)/i, "autogru"],
     [/sollevatore|carrello elevatore|gabelstapler|chariot élévateur/i, "sollevatore"],
     [/escavatore|bagger|pelleteuse/i, "escavatore"],
@@ -357,8 +358,9 @@ function parsePermitText(rawText) {
     mark("model", "Modello");
   }
   if (fields.brand || fields.vehicleType) {
-    const typeLabel = fields.vehicleType
-      ? fields.vehicleType.charAt(0).toUpperCase() + fields.vehicleType.slice(1) : "";
+    const typeLabel = fields.vehicleType === "gru-torre" ? "Gru a torre"
+      : fields.vehicleType
+        ? fields.vehicleType.charAt(0).toUpperCase() + fields.vehicleType.slice(1) : "";
     fields.vehicleName = [typeLabel, fields.brand, fields.model].filter(Boolean).join(" ").trim();
   }
 
@@ -620,6 +622,7 @@ function bulkSummary(rows, classifications) {
 
 const VEHICLE_TYPES = [
   { value: "autogru", label: "Autogru" },
+  { value: "gru-torre", label: "Gru a torre" },
   { value: "autocarro", label: "Autocarro" },
   { value: "semirimorchio", label: "Semirimorchio" },
   { value: "rimorchio", label: "Rimorchio" },
@@ -669,6 +672,33 @@ const VEHICLE_ICONS = {
     <line x1="102" y1="11" x2="102" y2="30" stroke="${ICON_INK}" stroke-width="2.5"/>
     <path d="M102 30 v4 a4 4 0 1 1 -4 -4" fill="none" ${SVG_STROKE}/>
     ${svgWheel(26)}${svgWheel(58)}${svgWheel(88)}`,
+
+  // Gru a torre da cantiere: base a croce, torre a traliccio, braccio
+  // orizzontale con tiranti, controbraccio con contrappesi, carrello,
+  // cavo e gancio.
+  "gru-torre": `
+    ${SVG_GROUND}
+    <line x1="26" y1="63" x2="58" y2="63" ${SVG_STROKE}/>
+    <line x1="32" y1="63" x2="38" y2="56" stroke="${ICON_INK}" stroke-width="2.5"/>
+    <line x1="52" y1="63" x2="46" y2="56" stroke="${ICON_INK}" stroke-width="2.5"/>
+    <rect x="34" y="52" width="16" height="6" fill="${ICON_BODY}" ${SVG_STROKE}/>
+    <line x1="37" y1="52" x2="37" y2="18" ${SVG_STROKE}/>
+    <line x1="47" y1="52" x2="47" y2="18" ${SVG_STROKE}/>
+    <path d="M37 48 l10 -6 l-10 -6 l10 -6 l-10 -6 l10 -6" fill="none" stroke="${ICON_INK}" stroke-width="2"/>
+    <polygon points="37,18 47,18 42,7" fill="${ICON_BODY}" ${SVG_STROKE}/>
+    <rect x="48" y="18" width="9" height="9" fill="${ICON_GLASS}" ${SVG_STROKE}/>
+    <line x1="14" y1="16" x2="112" y2="16" ${SVG_STROKE}/>
+    <line x1="47" y1="21" x2="112" y2="21" stroke="${ICON_INK}" stroke-width="2.5"/>
+    <path d="M52 21 l8 -5 l8 5 l8 -5 l8 5 l8 -5 l8 5 l8 -5" fill="none" stroke="${ICON_INK}" stroke-width="1.8"/>
+    <line x1="14" y1="21" x2="37" y2="21" stroke="${ICON_INK}" stroke-width="2.5"/>
+    <line x1="42" y1="7" x2="110" y2="16" stroke="${ICON_INK}" stroke-width="2"/>
+    <line x1="42" y1="7" x2="16" y2="16" stroke="${ICON_INK}" stroke-width="2"/>
+    <rect x="10" y="21" width="9" height="14" fill="${ICON_INK}"/>
+    <line x1="10" y1="26" x2="19" y2="26" stroke="#FFFFFF" stroke-width="1.8"/>
+    <line x1="10" y1="31" x2="19" y2="31" stroke="#FFFFFF" stroke-width="1.8"/>
+    <rect x="88" y="19" width="8" height="5" fill="${ICON_BODY}" ${SVG_STROKE}/>
+    <line x1="92" y1="24" x2="92" y2="44" stroke="${ICON_INK}" stroke-width="2.5"/>
+    <path d="M92 44 v4 a4 4 0 1 1 -4 -4" fill="none" ${SVG_STROKE}/>`,
 
   // Autocarro: cassone con sponde e cabina.
   autocarro: `
@@ -768,6 +798,7 @@ const VEHICLE_ICONS = {
 
 const ICON_OPTIONS = [
   { value: "autogru", label: "Autogru" },
+  { value: "gru-torre", label: "Gru a torre" },
   { value: "autocarro", label: "Autocarro" },
   { value: "semirimorchio", label: "Semirimorchio" },
   { value: "rimorchio", label: "Rimorchio" },
