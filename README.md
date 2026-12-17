@@ -17,6 +17,22 @@ Accesso **solo su invito**, con tre ruoli:
 - **Solo visualizzazione** — vede veicoli, permessi e scadenze e può
   aprire i file, ma non può modificare niente.
 
+## Caricare tanti permessi insieme
+
+Con **📚 Carica tanti permessi insieme** (Panoramica o Veicoli,
+amministratore e gestore) selezioni fino a **50 file in una volta**
+(PDF o foto, anche trascinandoli nella finestra). Il portale li legge
+uno a uno gratis nel browser, poi mostra un **elenco di controllo**:
+una scheda per file con targa e scadenza correggibili, righe
+escludibili con la spunta, possibili doppioni e targhe già registrate
+segnalati. Solo dopo la spunta «Ho controllato le scadenze» salva:
+crea i veicoli nuovi (stessa targa su più file = un solo veicolo con
+più permessi), aggancia i permessi ai veicoli esistenti e allega ogni
+file originale. Alla fine un riepilogo dice quanti creati, agganciati,
+saltati ed errori; le righe con errore si possono riprovare senza
+duplicare quelle già riuscite. Le scansioni possono richiedere circa
+mezzo minuto l'una: con tanti file lascia la finestra aperta.
+
 > Se il portale era già attivo con due ruoli, per attivare il Gestore
 > esegui una volta `supabase/migrazione-gestore.sql` in SQL Editor e
 > redeploya la Edge Function `invite-user` con il codice aggiornato.

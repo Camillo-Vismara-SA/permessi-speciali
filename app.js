@@ -92,7 +92,8 @@ function permitStatus(expiry, threshold = DEFAULT_ORANGE_THRESHOLD, today) {
 
 // Esportazione per i test Node (nel browser `module` non esiste).
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { daysUntil, permitStatus, todayZurichISO, parseCivilDate, parsePermitText };
+  module.exports = { daysUntil, permitStatus, todayZurichISO, parseCivilDate, parsePermitText,
+    bulkPlateKey, classifyBulkRows, bulkSummary };
 }
 /* ============================================================================
    Lettura automatica GRATUITA dei permessi (OCR nel browser).
@@ -393,6 +394,149 @@ function parsePermitText(rawText) {
   }
 
   return { fields, found, text };
+}
+
+/* ============================================================================
+   Caricamento multiplo: logica pura di controllo (testabile con Node).
+   Classifica ogni riga letta prima del salvataggio: pronta, da
+   controllare, targa già esistente (aggancia), possibile doppione nel
+   gruppo o già nel portale, non valida (es. scadenza mancante).
+   Niente viene salvato in automatico: l'utente controlla e conferma.
+   ============================================================================ */
+
+const BULK_MAX_FILES = 50;
+
+function bulkPlateKey(plate) {
+  return String(plate || "").toUpperCase().replace(/^CH\s*/, "").replace(/[\s-]/g, "");
+}
+
+function bulkPermitNumberKey(number) {
+  return String(number || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+function bulkRowVehicleName(row) {
+  const f = (row && row.fields) || {};
+  if (f.vehicleName && String(f.vehicleName).trim()) return String(f.vehicleName).trim();
+  const bits = [f.vehicleType, f.brand, f.model].filter(Boolean).join(" ").trim();
+  if (bits) return bits.charAt(0).toUpperCase() + bits.slice(1);
+  const fromFile = String((row && row.fileName) || "")
+    .replace(/\.[a-z0-9]{2,5}$/i, "").replace(/[_-]+/g, " ").trim();
+  return fromFile || "";
+}
+
+// rows: [{ fileName, fields, included?, readError?, fileError?, saved? }]
+// Restituisce un array parallelo: { code, label, reasons, valid,
+// existingVehicleId, plateKey }.
+function classifyBulkRows(rows, existingVehicles = [], existingPermits = []) {
+  const vehicleByPlate = new Map();
+  for (const v of existingVehicles || []) {
+    if (v && !v.is_archived && bulkPlateKey(v.plate)) {
+      vehicleByPlate.set(bulkPlateKey(v.plate), v);
+    }
+  }
+  const existingPermitKeys = new Set();
+  for (const p of existingPermits || []) {
+    const vehicle = (existingVehicles || []).find((v) => v && v.id === p.vehicle_id);
+    const plateKey = vehicle ? bulkPlateKey(vehicle.plate) : "";
+    const numberKey = bulkPermitNumberKey(p.permit_number);
+    if (plateKey && numberKey) existingPermitKeys.add(`${plateKey}|${numberKey}`);
+  }
+
+  const seenPlateExpiry = new Map();
+  const seenNumber = new Map();
+
+  return (rows || []).map((row, index) => {
+    const f = (row && row.fields) || {};
+    const plateKey = bulkPlateKey(f.plate);
+    const numberKey = bulkPermitNumberKey(f.permitNumber);
+    const reasons = [];
+    let invalid = false;
+    let duplicate = false;
+
+    if (row && row.fileError) { invalid = true; reasons.push(row.fileError); }
+    if (!parseCivilDate(f.expiryDate)) {
+      invalid = true;
+      reasons.push("Scadenza mancante o non letta: inseriscila a mano");
+    }
+    if (f.issueDate && f.expiryDate && f.issueDate > f.expiryDate) {
+      invalid = true;
+      reasons.push("Data di rilascio dopo la scadenza: controlla le date");
+    }
+    if (!bulkRowVehicleName(row)) {
+      invalid = true;
+      reasons.push("Nome veicolo mancante");
+    }
+    if (!plateKey) reasons.push("Targa non letta: verrà creato un veicolo nuovo senza targa");
+    if (row && row.readError) reasons.push(`Lettura non riuscita (${row.readError}): compila a mano`);
+
+    const existing = plateKey ? vehicleByPlate.get(plateKey) || null : null;
+    if (existing) {
+      reasons.push(`Targa già registrata: aggancia a «${existing.name || "veicolo esistente"}»`);
+    }
+    if (plateKey && numberKey && existingPermitKeys.has(`${plateKey}|${numberKey}`)) {
+      duplicate = true;
+      reasons.push("Possibile doppione: questo numero permesso è già nel portale per questa targa");
+    }
+
+    // Doppioni nel gruppo: stessa targa+scadenza oppure stesso numero.
+    // Solo le righe incluse (o già salvate) "occupano" il posto: se
+    // escludi la prima, la seconda torna utilizzabile.
+    const participates = !row || row.included !== false || row.saved;
+    if (plateKey && parseCivilDate(f.expiryDate)) {
+      const key = `${plateKey}|${f.expiryDate}`;
+      if (seenPlateExpiry.has(key) && seenPlateExpiry.get(key) !== index) {
+        duplicate = true;
+        reasons.push("Possibile doppione nel gruppo: stessa targa e stessa scadenza di un altro file");
+      } else if (participates) {
+        seenPlateExpiry.set(key, index);
+      }
+    }
+    if (numberKey) {
+      if (seenNumber.has(numberKey) && seenNumber.get(numberKey) !== index) {
+        duplicate = true;
+        reasons.push("Possibile doppione nel gruppo: stesso numero permesso di un altro file");
+      } else if (participates) {
+        seenNumber.set(numberKey, index);
+      }
+    }
+
+    let code, label;
+    if (invalid) { code = "invalid"; label = "⚠️ Da correggere"; }
+    else if (duplicate) { code = "duplicate"; label = "⚠️ Possibile doppione"; }
+    else if (existing) { code = "existing"; label = "🚛 Veicolo già esistente"; }
+    else if (!plateKey || (row && row.readError)) { code = "check"; label = "👀 Da controllare"; }
+    else { code = "ready"; label = "✅ Pronto"; }
+
+    return {
+      code, label, reasons,
+      valid: !invalid && !duplicate,
+      existingVehicleId: existing ? existing.id : null,
+      plateKey,
+    };
+  });
+}
+
+function bulkSummary(rows, classifications) {
+  const summary = {
+    total: (rows || []).length, includedValid: 0, newVehicles: 0,
+    attached: 0, duplicates: 0, invalid: 0, excluded: 0, saved: 0, errors: 0,
+  };
+  const newPlates = new Set();
+  (rows || []).forEach((row, i) => {
+    const c = classifications[i] || {};
+    if (row.saved) summary.saved += 1;
+    if (row.saveError) summary.errors += 1;
+    if (c.code === "duplicate") summary.duplicates += 1;
+    if (c.code === "invalid") summary.invalid += 1;
+    if (row.included === false) { summary.excluded += 1; return; }
+    if (!c.valid || row.saved) return;
+    summary.includedValid += 1;
+    if (c.existingVehicleId) summary.attached += 1;
+    else if (c.plateKey) newPlates.add(c.plateKey);
+    else summary.newVehicles += 1; // senza targa: un veicolo per riga
+  });
+  summary.newVehicles += newPlates.size;
+  return summary;
 }
 
 
@@ -1168,6 +1312,7 @@ function viewPanoramica() {
       </div>
       ${canEdit() ? `<span class="head-actions">
         <button class="btn btn-green" data-action="scan-permit">📄 Carica permesso e leggi dati</button>
+        <button class="btn btn-green" data-action="scan-bulk">📚 Carica tanti permessi insieme</button>
         <button class="btn btn-primary" data-action="new-vehicle">➕ Nuovo veicolo</button>
       </span>` : ""}
     </div>
@@ -1246,6 +1391,7 @@ function viewVehicles() {
       </div>
       ${canEdit() ? `<span class="head-actions">
         <button class="btn btn-green" data-action="scan-permit">📄 Carica permesso e leggi dati</button>
+        <button class="btn btn-green" data-action="scan-bulk">📚 Carica tanti permessi insieme</button>
         <button class="btn btn-primary" data-action="new-vehicle">➕ Nuovo veicolo</button>
       </span>` : ""}
     </div>
@@ -1610,15 +1756,25 @@ function viewProfile() {
 /* ------------------------------- Modali ------------------------------- */
 
 function openModal(html, wide = false) {
+  const cls = wide === true ? "wide" : (typeof wide === "string" ? wide : "");
   $modalRoot.innerHTML = `
     <div class="modal-backdrop" data-action="backdrop">
-      <div class="modal ${wide ? "wide" : ""}" role="dialog" aria-modal="true">${html}</div>
+      <div class="modal ${cls}" role="dialog" aria-modal="true">${html}</div>
     </div>`;
   const first = $modalRoot.querySelector("input, select, textarea, button");
   if (first) first.focus();
 }
 
-function closeModal() { $modalRoot.innerHTML = ""; }
+// Mentre il caricamento multiplo legge o salva, la finestra non si chiude
+// per sbaglio (si può annullare la lettura con il suo pulsante).
+let bulkBusy = false;
+function closeModal() {
+  if (bulkBusy) {
+    toast("Aspetta: lettura o salvataggio in corso. Puoi annullare la lettura con il pulsante nella finestra.", "error");
+    return;
+  }
+  $modalRoot.innerHTML = "";
+}
 
 // Conferma con pulsanti (niente confirm() del browser).
 function confirmModal({ title, message, confirmLabel = "Conferma", danger = false }) {
@@ -2455,6 +2611,470 @@ async function saveScanConfirmForm() {
 }
 
 
+/* ---------------- Caricamento multiplo permessi (20-30 file) ----------------
+   Stessa lettura gratuita del singolo permesso, in sequenza: seleziona
+   tanti PDF/foto, il portale li legge uno a uno, mostra un elenco di
+   controllo (targa e scadenza correggibili, righe escludibili, doppioni
+   segnalati) e salva solo dopo la conferma dell'utente. */
+
+let bulkState = null; // { rows, classifications, cancelRequested, saving, truncated, cancelled }
+
+function openBulkForm() {
+  bulkState = null;
+  openModal(`
+    <h3>📚 Carica tanti permessi insieme</h3>
+    <p class="modal-sub">Seleziona <strong>tutti i file in una volta</strong> (PDF o foto,
+      massimo <strong>${BULK_MAX_FILES} file</strong>, 20 MB l'uno): il portale li legge uno a uno,
+      <strong>gratis sul tuo dispositivo</strong>, poi ti mostra un elenco da controllare.
+      Vengono creati i veicoli nuovi e agganciati quelli con targa già registrata.
+      <strong>Niente viene salvato senza la tua conferma.</strong></p>
+    <div class="bulk-dropzone" id="bulk-dropzone" tabindex="0" role="button"
+         aria-label="Scegli i file dei permessi">
+      <div class="bulk-dropzone-icon" aria-hidden="true">📚</div>
+      <div><strong>Trascina qui i file</strong> oppure</div>
+      <button class="btn btn-green" type="button" data-action="bulk-pick">Scegli i file…</button>
+      <div class="hint">Nella finestra di scelta puoi selezionarne tanti insieme
+        (tieni premuto Ctrl, o Shift per un intervallo).</div>
+    </div>
+    <input id="bulk-files" type="file" accept=".pdf,image/*" multiple hidden />
+    <div class="form-warn">⏱️ Tempi di lettura: i PDF con testo si leggono in pochi secondi;
+      le scansioni/foto possono richiedere circa mezzo minuto l'una (la prima anche di più,
+      perché scarica lo strumento gratuito). Con 30 scansioni lascia la finestra aperta
+      e fai altro: puoi annullare quando vuoi e tenere quelli già letti.</div>
+    <div class="btn-row">
+      <button class="btn btn-ghost" type="button" data-action="close-modal">Annulla</button>
+    </div>`, true);
+
+  const zone = document.getElementById("bulk-dropzone");
+  const input = document.getElementById("bulk-files");
+  if (!zone || !input) return;
+  zone.addEventListener("click", (event) => {
+    if (!event.target.closest("[data-action='bulk-pick']")) input.click();
+  });
+  zone.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") { event.preventDefault(); input.click(); }
+  });
+  ["dragenter", "dragover"].forEach((name) => zone.addEventListener(name, (event) => {
+    event.preventDefault();
+    zone.classList.add("dragging");
+  }));
+  ["dragleave", "drop"].forEach((name) => zone.addEventListener(name, (event) => {
+    event.preventDefault();
+    zone.classList.remove("dragging");
+  }));
+  zone.addEventListener("drop", (event) => {
+    if (canEdit() && event.dataTransfer) handleBulkFiles(event.dataTransfer.files);
+  });
+}
+
+async function handleBulkFiles(fileList) {
+  const all = Array.from(fileList || []);
+  if (!all.length) return;
+  const truncated = all.length > BULK_MAX_FILES;
+  const files = all.slice(0, BULK_MAX_FILES);
+  if (truncated) {
+    toast(`Hai selezionato ${all.length} file: ne leggo i primi ${BULK_MAX_FILES}. Gli altri li carichi in un secondo giro.`, "error");
+  }
+  bulkState = { rows: [], classifications: [], cancelRequested: false,
+                saving: false, truncated, cancelled: false };
+  bulkBusy = true;
+
+  const renderReading = (current, fraction, message) => {
+    const overall = Math.round(((current - 1 + Math.min(1, Math.max(0, fraction))) / files.length) * 100);
+    const bar = document.getElementById("bulk-progress-bar");
+    const label = document.getElementById("bulk-progress-label");
+    const sub = document.getElementById("bulk-progress-sub");
+    if (bar) bar.style.width = `${overall}%`;
+    if (label) label.textContent = `Lettura ${current} di ${files.length}: ${files[current - 1].name}`;
+    if (sub && message) sub.textContent = message;
+  };
+
+  openModal(`
+    <h3>📚 Lettura dei permessi…</h3>
+    <p class="modal-sub">Li leggo uno a uno sul tuo dispositivo. Se un file non si legge,
+      vado avanti con gli altri: lo correggi dopo nell'elenco di controllo.</p>
+    <div class="ocr-progress-track"><div class="ocr-progress-bar" id="bulk-progress-bar"></div></div>
+    <p class="bulk-progress-label" id="bulk-progress-label">Preparazione…</p>
+    <p class="hint" id="bulk-progress-sub"></p>
+    <div class="btn-row">
+      <button class="btn btn-ghost" type="button" data-action="bulk-cancel-read" id="bulk-cancel-btn">
+        Annulla lettura (tieni quelli già letti)</button>
+    </div>`, true);
+
+  for (let i = 0; i < files.length; i++) {
+    if (bulkState.cancelRequested) { bulkState.cancelled = true; break; }
+    const file = files[i];
+    renderReading(i + 1, 0, "");
+    const row = {
+      file, fileName: file.name, fields: parsePermitText("").fields, found: [],
+      readError: "", fileError: "", included: true,
+      saved: false, saveError: "", savedVehicleId: null, savedPermitId: null,
+      createdVehicle: false, attachKind: "", uploadedPath: null,
+    };
+    const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+    if (file.size > 20 * 1024 * 1024) {
+      row.fileError = "File troppo grande (massimo 20 MB): non può essere salvato";
+    } else if (!isPdf && !file.type.startsWith("image/")) {
+      row.fileError = "Tipo di file non accettato (serve PDF o foto): non può essere salvato";
+    } else {
+      try {
+        const text = await readPermitFileText(file,
+          (fraction, message) => renderReading(i + 1, fraction, message));
+        const result = parsePermitText(text);
+        row.fields = result.fields;
+        row.found = result.found;
+      } catch (error) {
+        row.readError = friendlyError(error);
+      }
+    }
+    if (!row.fields.vehicleName) row.fields.vehicleName = bulkRowVehicleName(row);
+    bulkState.rows.push(row);
+    renderReading(i + 1, 1, "");
+  }
+
+  bulkBusy = false;
+  if (!bulkState.rows.length) {
+    toast("Lettura annullata: nessun file letto.", "error");
+    openBulkForm();
+    return;
+  }
+  // Pre-selezione: incluse solo le righe valide (niente doppioni/errori).
+  bulkState.classifications = classifyBulkRows(
+    bulkState.rows, state.vehicles, state.permits);
+  bulkState.rows.forEach((row, i) => {
+    row.included = bulkState.classifications[i].valid;
+  });
+  openBulkReview();
+}
+
+function bulkDerogationsSummary(f) {
+  const bits = [];
+  const add = (label, value, unit) => {
+    if (value !== null && value !== undefined && value !== "") {
+      bits.push(`${label} ${fmtNum(value)} ${unit}`);
+    }
+  };
+  add("Lunghezza", f.length_m, "m");
+  add("Larghezza", f.width_m, "m");
+  add("Altezza", f.height_m, "m");
+  add("Peso", f.weight_t, "t");
+  add("Carico assi", f.axle_load_t, "t");
+  if (f.otherDerogations) bits.push(f.otherDerogations);
+  return bits.join(" · ");
+}
+
+function bulkRowHTML(row, index, classification) {
+  const f = row.fields;
+  const typeOptions = [
+    `<option value="" ${!f.vehicleType ? "selected" : ""}>Tipo non letto</option>`,
+    ...VEHICLE_TYPES.map((t) =>
+      `<option value="${t.value}" ${f.vehicleType === t.value ? "selected" : ""}>${t.label}</option>`),
+    `<option value="altro" ${f.vehicleType === "altro" ? "selected" : ""}>Altro</option>`,
+  ].join("");
+  const metaBits = [];
+  if (f.issuer) metaBits.push(`Ente: ${f.issuer}`);
+  if (f.issueDate) metaBits.push(`Rilasciato il ${fmtDate(f.issueDate)}`);
+  const derogations = bulkDerogationsSummary(f);
+  if (derogations) metaBits.push(`Deroghe: ${derogations}`);
+  if (row.found && row.found.length) metaBits.push(`Letto: ${row.found.join(", ")}`);
+  const disabled = row.saved ? "disabled" : "";
+
+  return `
+    <article class="bulk-row code-${esc(classification.code)} ${row.saved ? "is-saved" : ""}" id="bulk-row-${index}">
+      <div class="bulk-row-head">
+        <label class="checkline bulk-include">
+          <input type="checkbox" data-bulk-include="${index}"
+                 ${row.included ? "checked" : ""} ${disabled} />
+          <span class="bulk-file-name" title="${esc(row.fileName)}">${esc(row.fileName)}</span>
+        </label>
+        <span class="bulk-status" id="bulk-status-${index}">${esc(classification.label)}</span>
+      </div>
+      <div class="bulk-fields">
+        <div class="field">
+          <label for="bulk-name-${index}">Nome veicolo</label>
+          <input class="input" id="bulk-name-${index}" type="text" ${disabled}
+                 data-bulk-field="vehicleName" data-bulk-index="${index}"
+                 value="${esc(f.vehicleName || "")}" />
+        </div>
+        <div class="field">
+          <label for="bulk-plate-${index}">Targa</label>
+          <input class="input" id="bulk-plate-${index}" type="text" ${disabled}
+                 data-bulk-field="plate" data-bulk-index="${index}"
+                 value="${esc(f.plate || "")}" placeholder="Es. TI 123456" />
+        </div>
+        <div class="field">
+          <label for="bulk-type-${index}">Tipo</label>
+          <select class="input" id="bulk-type-${index}" ${disabled}
+                  data-bulk-field="vehicleType" data-bulk-index="${index}">${typeOptions}</select>
+        </div>
+        <div class="field">
+          <label for="bulk-expiry-${index}">Scadenza *</label>
+          <input class="input ocr-expiry" id="bulk-expiry-${index}" type="date" ${disabled}
+                 data-bulk-field="expiryDate" data-bulk-index="${index}"
+                 value="${esc(f.expiryDate || "")}" />
+        </div>
+        <div class="field">
+          <label for="bulk-number-${index}">N. permesso</label>
+          <input class="input" id="bulk-number-${index}" type="text" ${disabled}
+                 data-bulk-field="permitNumber" data-bulk-index="${index}"
+                 value="${esc(f.permitNumber || "")}" />
+        </div>
+      </div>
+      ${metaBits.length ? `<p class="bulk-meta">${esc(metaBits.join(" · "))}</p>` : ""}
+      <div class="bulk-reasons" id="bulk-reasons-${index}"></div>
+      <div class="bulk-outcome" id="bulk-outcome-${index}"></div>
+    </article>`;
+}
+
+function openBulkReview() {
+  if (!bulkState || !bulkState.rows.length) { openBulkForm(); return; }
+  bulkState.classifications = classifyBulkRows(
+    bulkState.rows, state.vehicles, state.permits);
+  const rowsHTML = bulkState.rows
+    .map((row, i) => bulkRowHTML(row, i, bulkState.classifications[i])).join("");
+
+  openModal(`
+    <h3>📚 Controlla i permessi letti (${bulkState.rows.length})</h3>
+    <p class="modal-sub">Una scheda per file. <strong>Correggi targa e scadenza</strong> dove serve,
+      togli la spunta alle righe da saltare. Le righe con ⚠️ non vengono salvate finché
+      non le correggi o le escludi. Stessa targa su più file = un solo veicolo con più permessi.</p>
+    ${bulkState.truncated ? `<div class="form-warn">Hai selezionato più di ${BULK_MAX_FILES} file:
+      qui ci sono i primi ${BULK_MAX_FILES}. Gli altri li carichi in un secondo giro.</div>` : ""}
+    ${bulkState.cancelled ? `<div class="form-warn">Lettura annullata: qui ci sono solo i file già letti.</div>` : ""}
+    <div class="bulk-summary" id="bulk-summary"></div>
+    <div class="bulk-list">${rowsHTML}</div>
+    <div id="bulk-save-progress" hidden>
+      <div class="ocr-progress-track"><div class="ocr-progress-bar" id="bulk-save-bar"></div></div>
+      <p class="hint" id="bulk-save-label"></p>
+    </div>
+    <label class="checkline" for="bulk-confirm">
+      <input type="checkbox" id="bulk-confirm" />
+      Ho controllato le scadenze nell'elenco qui sopra
+    </label>
+    <div class="btn-row">
+      <button class="btn btn-primary" type="button" data-action="bulk-save" id="bulk-save-btn" disabled>
+        Crea veicoli/permessi</button>
+      <button class="btn btn-ghost" type="button" data-action="close-modal">Annulla tutto</button>
+    </div>`, "xwide");
+  refreshBulkMeta();
+}
+
+// Aggiorna stati, motivi, riepilogo e pulsante finale senza ridisegnare
+// gli input (così non perdi il punto in cui stai scrivendo).
+function refreshBulkMeta() {
+  if (!bulkState) return;
+  bulkState.classifications = classifyBulkRows(
+    bulkState.rows, state.vehicles, state.permits);
+  const summary = bulkSummary(bulkState.rows, bulkState.classifications);
+
+  bulkState.rows.forEach((row, i) => {
+    const c = bulkState.classifications[i];
+    const article = document.getElementById(`bulk-row-${i}`);
+    const status = document.getElementById(`bulk-status-${i}`);
+    const reasons = document.getElementById(`bulk-reasons-${i}`);
+    const outcome = document.getElementById(`bulk-outcome-${i}`);
+    if (article) article.className =
+      `bulk-row code-${c.code}${row.saved ? " is-saved" : ""}${row.included ? "" : " is-excluded"}`;
+    if (status) status.textContent = row.saved ? "✅ Salvato" : c.label;
+    if (reasons) {
+      reasons.innerHTML = !row.saved && c.reasons.length
+        ? c.reasons.map((r) => `<div>• ${esc(r)}</div>`).join("") : "";
+    }
+    if (outcome) {
+      outcome.innerHTML = row.saved
+        ? `<div class="form-ok">${row.attachKind === "existing"
+            ? "✅ Permesso agganciato al veicolo già registrato."
+            : row.attachKind === "group"
+              ? "✅ Permesso aggiunto al veicolo creato in questo caricamento."
+              : "✅ Veicolo e permesso creati."}</div>`
+        : row.saveError
+          ? `<div class="form-error">❌ Non salvato: ${esc(row.saveError)}</div>` : "";
+    }
+  });
+
+  const summaryBox = document.getElementById("bulk-summary");
+  if (summaryBox) {
+    const bits = [
+      `<strong>${summary.includedValid}</strong> permessi da creare`,
+      `<strong>${summary.newVehicles}</strong> veicoli nuovi`,
+      `<strong>${summary.attached}</strong> agganciati a veicoli esistenti`,
+    ];
+    if (summary.duplicates) bits.push(`⚠️ ${summary.duplicates} possibili doppioni`);
+    if (summary.invalid) bits.push(`⚠️ ${summary.invalid} da correggere`);
+    if (summary.excluded) bits.push(`${summary.excluded} esclusi`);
+    if (summary.saved) bits.push(`✅ ${summary.saved} già salvati`);
+    summaryBox.innerHTML = bits.join(" · ");
+  }
+
+  const confirm = document.getElementById("bulk-confirm");
+  const saveBtn = document.getElementById("bulk-save-btn");
+  if (saveBtn) {
+    saveBtn.disabled = bulkState.saving || !summary.includedValid
+      || !(confirm && confirm.checked);
+    saveBtn.textContent = summary.includedValid
+      ? `Crea ${summary.includedValid} permessi (${summary.newVehicles} veicoli nuovi)`
+      : "Niente da creare";
+  }
+}
+
+async function saveBulkRows(alreadyConfirmed = false) {
+  if (!bulkState || bulkState.saving) return;
+  const confirm = document.getElementById("bulk-confirm");
+  if (!alreadyConfirmed && !(confirm && confirm.checked)) {
+    toast("Spunta «Ho controllato le scadenze» prima di salvare.", "error");
+    return;
+  }
+  bulkState.classifications = classifyBulkRows(
+    bulkState.rows, state.vehicles, state.permits);
+  const targets = bulkState.rows
+    .map((row, i) => ({ row, i, c: bulkState.classifications[i] }))
+    .filter(({ row, c }) => row.included && c.valid && !row.saved);
+  if (!targets.length) { toast("Nessuna riga valida da salvare.", "error"); return; }
+
+  const sb = state.supabase;
+  bulkState.saving = true;
+  bulkBusy = true;
+  const progressWrap = document.getElementById("bulk-save-progress");
+  const progressBar = document.getElementById("bulk-save-bar");
+  const progressLabel = document.getElementById("bulk-save-label");
+  if (progressWrap) progressWrap.hidden = false;
+  document.querySelectorAll(".bulk-row input, .bulk-row select, #bulk-confirm, #bulk-save-btn")
+    .forEach((el) => { el.disabled = true; });
+
+  // Targa -> veicolo: esistenti + quelli creati in questo giro, così la
+  // stessa targa su più file crea un solo veicolo con più permessi.
+  const preExistingIds = new Set(state.vehicles.map((v) => v.id));
+  const vehicleByPlate = new Map();
+  for (const v of state.vehicles) {
+    if (!v.is_archived && bulkPlateKey(v.plate)) vehicleByPlate.set(bulkPlateKey(v.plate), v.id);
+  }
+  for (const row of bulkState.rows) {
+    if (row.savedVehicleId && bulkPlateKey(row.fields.plate)) {
+      vehicleByPlate.set(bulkPlateKey(row.fields.plate), row.savedVehicleId);
+    }
+  }
+
+  let done = 0;
+  for (const { row, i } of targets) {
+    const f = row.fields;
+    const outcome = document.getElementById(`bulk-outcome-${i}`);
+    if (outcome) outcome.innerHTML = `<div class="hint">Salvataggio in corso…</div>`;
+    if (progressBar) progressBar.style.width = `${Math.round((done / targets.length) * 100)}%`;
+    if (progressLabel) {
+      progressLabel.textContent = `Salvataggio ${done + 1} di ${targets.length}: ${row.fileName}`;
+    }
+    try {
+      let vehicleId = row.savedVehicleId;
+      if (!vehicleId) {
+        const plateKey = bulkPlateKey(f.plate);
+        if (plateKey && vehicleByPlate.has(plateKey)) {
+          vehicleId = vehicleByPlate.get(plateKey);
+          row.attachKind = preExistingIds.has(vehicleId) ? "existing" : "group";
+        } else {
+          const type = f.vehicleType || "altro";
+          const { data, error } = await sb.from("vehicles").insert({
+            type,
+            name: bulkRowVehicleName(row),
+            brand: f.brand || null,
+            model: f.model || null,
+            plate: (f.plate || "").trim() || null,
+            icon: defaultIconForType(type),
+            created_by: state.profile.id,
+          }).select().single();
+          if (error) throw error;
+          vehicleId = data.id;
+          row.createdVehicle = true;
+          row.attachKind = "new";
+          state.vehicles.push(data);
+          if (plateKey) vehicleByPlate.set(plateKey, vehicleId);
+        }
+        row.savedVehicleId = vehicleId;
+      }
+      if (!row.uploadedPath) {
+        const path = `vehicles/${vehicleId}/permits/${Date.now()}-${i}-${sanitizeFileName(row.fileName)}`;
+        await uploadToBucket(path, row.file);
+        row.uploadedPath = path;
+      }
+      const { data: permit, error: permitError } = await sb.from("permits").insert({
+        vehicle_id: vehicleId,
+        name: f.permitName || "Permesso speciale",
+        issuer: f.issuer || null,
+        permit_number: (f.permitNumber || "").trim() || null,
+        issue_date: f.issueDate || null,
+        expiry_date: f.expiryDate,
+        length_m: f.length_m, width_m: f.width_m, height_m: f.height_m,
+        weight_t: f.weight_t, axle_load_t: f.axle_load_t,
+        other_derogations: f.otherDerogations || null,
+        file_path: row.uploadedPath,
+        file_name: row.fileName,
+        status: "active",
+        created_by: state.profile.id,
+      }).select().single();
+      if (permitError) throw permitError;
+      row.saved = true;
+      row.savedPermitId = permit.id;
+      row.saveError = "";
+      if (!state.permits.some((p) => p.id === permit.id)) state.permits.push(permit);
+    } catch (error) {
+      // Una riga fallita non blocca le altre; al riprova si riusano
+      // veicolo/file già creati, senza duplicare quelli riusciti.
+      row.saveError = friendlyError(error)
+        + (row.createdVehicle && !row.saved
+          ? " (Il veicolo è stato creato: riprovando, il permesso si aggancia a quello.)" : "");
+    }
+    done += 1;
+    if (progressBar) progressBar.style.width = `${Math.round((done / targets.length) * 100)}%`;
+  }
+
+  bulkState.saving = false;
+  bulkBusy = false;
+  try { await loadData(); renderApp(); } catch { /* riepilogo comunque */ }
+  openBulkSummary();
+}
+
+function openBulkSummary() {
+  if (!bulkState) return;
+  const rows = bulkState.rows;
+  const saved = rows.filter((r) => r.saved);
+  const errors = rows.filter((r) => !r.saved && r.saveError);
+  const skipped = rows.filter((r) => !r.saved && !r.saveError);
+  const newVehicles = new Set(
+    saved.filter((r) => r.createdVehicle).map((r) => r.savedVehicleId)).size;
+  const attached = saved.filter((r) => r.attachKind === "existing").length;
+  const grouped = saved.filter((r) => r.attachKind === "group").length;
+
+  const line = (row) => {
+    const f = row.fields;
+    const what = [bulkRowVehicleName(row), f.plate, f.expiryDate ? `scade ${fmtDate(f.expiryDate)}` : ""]
+      .filter(Boolean).join(" · ");
+    if (row.saved) return `✅ ${esc(row.fileName)} — ${esc(what)}`;
+    if (row.saveError) return `❌ ${esc(row.fileName)} — ${esc(row.saveError)}`;
+    return `⏭️ ${esc(row.fileName)} — saltato (escluso o da correggere)`;
+  };
+
+  openModal(`
+    <h3>📚 Caricamento completato</h3>
+    <div class="bulk-summary">
+      <strong>${saved.length}</strong> permessi salvati ·
+      <strong>${newVehicles}</strong> veicoli nuovi creati ·
+      <strong>${attached}</strong> agganciati a veicoli già registrati${grouped
+        ? ` · <strong>${grouped}</strong> aggiunti a veicoli creati in questo giro` : ""} ·
+      <strong>${skipped.length}</strong> saltati ·
+      <strong>${errors.length}</strong> errori
+    </div>
+    <div class="bulk-result-list">
+      ${rows.map((row) => `<div class="bulk-result-line">${line(row)}</div>`).join("")}
+    </div>
+    <div class="btn-row">
+      ${errors.length ? `<button class="btn btn-primary" type="button" data-action="bulk-retry">
+        Riprova le righe con errore (${errors.length})</button>
+      <button class="btn btn-ghost" type="button" data-action="bulk-review">Torna al controllo</button>` : ""}
+      <button class="btn ${errors.length ? "btn-ghost" : "btn-primary"}" type="button"
+              data-action="bulk-close-summary">Chiudi e vai ai veicoli</button>
+    </div>`, "xwide");
+}
+
+
 /* ------------------------------ Azioni ------------------------------ */
 
 // Apre il file del permesso con URL firmata valida 60 secondi.
@@ -2782,6 +3402,37 @@ if (typeof document !== "undefined") {
       case "scan-manual":
         if (canEdit() && pendingScan) openScanConfirmForm();
         break;
+      case "scan-bulk":
+        if (canEdit()) openBulkForm();
+        break;
+      case "bulk-pick": {
+        const input = document.getElementById("bulk-files");
+        if (input) input.click();
+        break;
+      }
+      case "bulk-cancel-read":
+        if (bulkState) {
+          bulkState.cancelRequested = true;
+          el.disabled = true;
+          el.textContent = "Annullo dopo questo file…";
+        }
+        break;
+      case "bulk-save":
+        if (canEdit()) await saveBulkRows();
+        break;
+      case "bulk-retry":
+        if (canEdit()) { openBulkReview(); await saveBulkRows(true); }
+        break;
+      case "bulk-review":
+        if (canEdit()) openBulkReview();
+        break;
+      case "bulk-close-summary":
+        bulkState = null;
+        closeModal();
+        state.view = "veicoli";
+        renderApp();
+        window.scrollTo({ top: 0 });
+        break;
       case "edit-permit": {
         const permit = state.permits.find((p) => p.id === el.dataset.id);
         if (canEdit() && permit) openPermitForm(permit.vehicle_id, permit, "edit");
@@ -2817,6 +3468,12 @@ if (typeof document !== "undefined") {
     if (event.target.id === "vehicle-search") {
       state.vehicleSearch = event.target.value;
       refreshVehicleResults();
+    } else if (event.target.dataset && event.target.dataset.bulkField && bulkState) {
+      const row = bulkState.rows[Number(event.target.dataset.bulkIndex)];
+      if (row && !row.saved) {
+        row.fields[event.target.dataset.bulkField] = event.target.value;
+        refreshBulkMeta();
+      }
     }
   });
 
@@ -2851,6 +3508,19 @@ if (typeof document !== "undefined") {
         if (form) form.dataset.removePhoto = "";
         preview.innerHTML = `<div class="photo-preview"><img alt="Anteprima foto veicolo" src="${URL.createObjectURL(file)}" /></div>
           <div class="hint">Anteprima: la foto sostituirà l'icona dopo il salvataggio.</div>`;
+      }
+    } else if (el.id === "bulk-files") {
+      if (canEdit()) await handleBulkFiles(el.files);
+    } else if (el.dataset && el.dataset.bulkInclude !== undefined && bulkState) {
+      const row = bulkState.rows[Number(el.dataset.bulkInclude)];
+      if (row && !row.saved) { row.included = el.checked; refreshBulkMeta(); }
+    } else if (el.id === "bulk-confirm") {
+      refreshBulkMeta();
+    } else if (el.dataset && el.dataset.bulkField && bulkState) {
+      const row = bulkState.rows[Number(el.dataset.bulkIndex)];
+      if (row && !row.saved) {
+        row.fields[el.dataset.bulkField] = el.value;
+        refreshBulkMeta();
       }
     } else if (el.id === "scan-file") {
       if (canEdit()) await handleScanFile(el.files[0]);
