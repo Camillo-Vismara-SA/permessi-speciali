@@ -90,8 +90,310 @@ function permitStatus(expiry, threshold = DEFAULT_ORANGE_THRESHOLD, today) {
 
 // Esportazione per i test Node (nel browser `module` non esiste).
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { daysUntil, permitStatus, todayZurichISO, parseCivilDate };
+  module.exports = { daysUntil, permitStatus, todayZurichISO, parseCivilDate, parsePermitText };
 }
+/* ============================================================================
+   Lettura automatica GRATUITA dei permessi (OCR nel browser).
+   Nessun servizio a pagamento, nessuna chiave API, nessun documento
+   inviato a terzi: pdf.js estrae il testo dai PDF, Tesseract.js fa OCR
+   su foto/scansioni, tutto sul dispositivo dell'admin.
+   Il parser qui sotto è puro (testabile con Node): dal testo letto
+   propone i campi, ma NON salva mai da solo — l'admin conferma/corregge.
+   Calibrato sul formato reale "Permesso speciale" Cantone Ticino
+   (Validità con due date, Permesso n°, Targa CH TI ..., deroghe in
+   tabella con "n" = normale/nessuna eccezione) + varianti DE/FR.
+   ============================================================================ */
+
+const OCR_CANTONS = ["AG","AI","AR","BE","BL","BS","FR","GE","GL","GR","JU","LU","NE","NW","OW","SG","SH","SO","SZ","TG","TI","UR","VD","VS","ZG","ZH"];
+const OCR_CANTON_NAMES = {
+  ticino: "Cantone Ticino", zurigo: "Cantone Zurigo", zürich: "Cantone Zurigo",
+  berna: "Cantone Berna", bern: "Cantone Berna", lucerna: "Cantone Lucerna",
+  luzern: "Cantone Lucerna", grigioni: "Cantone Grigioni", graubünden: "Cantone Grigioni",
+  "san gallo": "Cantone San Gallo", "st. gallen": "Cantone San Gallo",
+  argovia: "Cantone Argovia", aargau: "Cantone Argovia", valles: "Cantone Vallese",
+  valais: "Cantone Vallese", wallis: "Cantone Vallese", vaud: "Cantone Vaud",
+  friburgo: "Cantone Friburgo", fribourg: "Cantone Friburgo", neuchâtel: "Cantone Neuchâtel",
+  ginevra: "Cantone Ginevra", genève: "Cantone Ginevra", uri: "Cantone Uri",
+  schwyz: "Cantone Svitto", svitto: "Cantone Svitto", zug: "Cantone Zugo",
+  soletta: "Cantone Soletta", solothurn: "Cantone Soletta", turgovia: "Cantone Turgovia",
+  thurgau: "Cantone Turgovia", giura: "Cantone Giura", jura: "Cantone Giura",
+};
+const OCR_KNOWN_BRANDS = [
+  "Liebherr", "Rigaudo", "Goldhofer", "Faymonville", "Nooteboom", "Scheuerle",
+  "Broshuis", "Kässbohrer", "Schmitz", "Krone", "Fliegl", "Meiller", "Palfinger",
+  "Hiab", "Fassi", "Tadano", "Grove", "Kato", "Terex", "Scania", "Volvo",
+  "Mercedes-Benz", "Mercedes", "Iveco", "Renault", "MAN", "DAF", "Caterpillar",
+  "Komatsu", "Hitachi", "JCB", "Manitou", "Merlo", "Dieci", "Faresin",
+];
+
+function ocrCleanText(text) {
+  return String(text || "")
+    .replace(/\r/g, "\n")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+// "30.00" / "30,00" / "1'234.5" -> numero, oppure null.
+function ocrNumber(raw) {
+  if (raw === null || raw === undefined) return null;
+  const cleaned = String(raw).replace(/['’\s]/g, "").replace(",", ".");
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? n : null;
+}
+
+const OCR_MONTHS = {
+  gennaio: 1, gen: 1, januar: 1, jan: 1, janvier: 1, janv: 1,
+  febbraio: 2, feb: 2, februar: 2, février: 2, févr: 2, fevr: 2,
+  marzo: 3, mar: 3, märz: 3, mars: 3,
+  aprile: 4, apr: 4, april: 4, avril: 4, avr: 4,
+  maggio: 5, mag: 5, mai: 5,
+  giugno: 6, giu: 6, juni: 6, jun: 6, juin: 6,
+  luglio: 7, lug: 7, juli: 7, jul: 7, juillet: 7, juil: 7,
+  agosto: 8, ago: 8, august: 8, aug: 8, août: 8, aout: 8,
+  settembre: 9, set: 9, september: 9, sep: 9, septembre: 9, sept: 9,
+  ottobre: 10, ott: 10, oktober: 10, okt: 10, octobre: 10, oct: 10,
+  novembre: 11, nov: 11, november: 11, novembre_fr: 11,
+  dicembre: 12, dic: 12, dezember: 12, dez: 12, décembre: 12, déc: 12, dec: 12,
+};
+
+// Tutte le date nel testo, con posizione: [{iso, index, raw}]
+function ocrFindDates(text) {
+  const found = [];
+  const push = (y, m, d, index, raw) => {
+    const iso = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    if (parseCivilDate(iso)) found.push({ iso, index, raw });
+  };
+  let match;
+  const numeric = /\b(\d{1,2})[.\/-](\d{1,2})[.\/-](\d{4})\b/g;
+  while ((match = numeric.exec(text)) !== null) {
+    push(Number(match[3]), Number(match[2]), Number(match[1]), match.index, match[0]);
+  }
+  const isoRe = /\b(\d{4})-(\d{2})-(\d{2})\b/g;
+  while ((match = isoRe.exec(text)) !== null) {
+    push(Number(match[1]), Number(match[2]), Number(match[3]), match.index, match[0]);
+  }
+  const monthNames = Object.keys(OCR_MONTHS).filter((k) => !k.endsWith("_fr")).join("|");
+  const named = new RegExp(`\\b(\\d{1,2})\\.?\\s+(${monthNames})\\.?\\s+(\\d{4})\\b`, "gi");
+  while ((match = named.exec(text)) !== null) {
+    const m = OCR_MONTHS[match[2].toLowerCase()];
+    if (m) push(Number(match[3]), m, Number(match[1]), match.index, match[0]);
+  }
+  return found.sort((a, b) => a.index - b.index);
+}
+
+// Prima data dopo una delle etichette (entro `window` caratteri).
+function ocrDateAfterLabel(text, dates, labelRe, window = 90) {
+  const m = labelRe.exec(text);
+  if (!m) return null;
+  const from = m.index + m[0].length;
+  return dates.find((d) => d.index >= from && d.index <= from + window) || null;
+}
+
+// Numero con unità dopo un'etichetta deroghe. "n" (= normale) -> null.
+// Cerca solo nella stessa "cella": si ferma alla prossima etichetta nota.
+function ocrDerogation(text, labelRe, unitRe, min, max) {
+  // Prova tutte le occorrenze: la prima può essere la riga "Genere
+  // dell'eccezione: Lunghezza, larghezza, peso" senza valori.
+  const globalRe = new RegExp(labelRe.source, labelRe.flags.includes("g") ? labelRe.flags : labelRe.flags + "g");
+  let m;
+  while ((m = globalRe.exec(text)) !== null) {
+    const value = ocrDerogationAt(text, m, unitRe, min, max);
+    if (value !== null) return value;
+  }
+  return null;
+}
+
+function ocrDerogationAt(text, m, unitRe, min, max) {
+  const rest = text.slice(m.index + m[0].length, m.index + m[0].length + 90);
+  // Taglia alla prossima etichetta di campo, per non rubare il suo valore.
+  const cut = rest.search(/\b(lunghezza|larghezza|altezza|sporgenza|velocit|peso|carico|länge|breite|höhe|gewicht|achslast|longueur|largeur|hauteur|poids|charge)\b/i);
+  const segment = cut > 0 ? rest.slice(0, cut) : rest;
+  const numRe = new RegExp(`(\\d{1,3}(?:[.,]\\d{1,2})?)\\s*${unitRe}\\b`, "i");
+  const nm = numRe.exec(segment);
+  if (!nm) return null;
+  const value = ocrNumber(nm[1]);
+  if (value === null || value < min || value > max) return null;
+  return value;
+}
+
+function parsePermitText(rawText) {
+  const text = ocrCleanText(rawText);
+  const lower = text.toLowerCase();
+  const fields = {
+    plate: "", brand: "", model: "", vehicleType: "", vehicleName: "",
+    permitName: "", issuer: "", permitNumber: "",
+    issueDate: "", expiryDate: "", validityStart: "",
+    length_m: null, width_m: null, height_m: null,
+    weight_t: null, axle_load_t: null,
+    otherDerogations: "", notes: "",
+  };
+  const found = [];
+  const mark = (key, label) => { if (!found.includes(label)) found.push(label); };
+
+  /* ---- Date: validità (due date), scadenza, rilascio ---- */
+  const dates = ocrFindDates(text);
+  // "Validità 06.02.2026 05.02.2027" (formato Ticino): inizio + scadenza.
+  const validityMatch = /validit[aà]|gültigkeit|validité/i.exec(text);
+  if (validityMatch) {
+    const after = dates.filter(
+      (d) => d.index > validityMatch.index && d.index < validityMatch.index + 120);
+    if (after.length >= 2) {
+      fields.validityStart = after[0].iso;
+      fields.expiryDate = after[1].iso;
+      mark("expiryDate", "Scadenza");
+    } else if (after.length === 1) {
+      fields.expiryDate = after[0].iso;
+      mark("expiryDate", "Scadenza");
+    }
+  }
+  if (!fields.expiryDate) {
+    const expiry = ocrDateAfterLabel(text, dates,
+      /scadenza|valido\s+fino(?:\s+al)?|gültig\s+bis|ablauf(?:datum)?|valable\s+jusqu(?:'au|au)|échéance|echeance/i);
+    if (expiry) { fields.expiryDate = expiry.iso; mark("expiryDate", "Scadenza"); }
+  }
+  // Rilascio: etichetta esplicita, altrimenti "Luogo, data" (es. Camorino, 04.02.2026).
+  const issue = ocrDateAfterLabel(text, dates,
+    /rilasciat[oa](?:\s+il)?|data\s+(?:di\s+)?rilascio|ausgestellt(?:\s+am)?|délivré(?:\s+le)?|delivre(?:\s+le)?/i);
+  if (issue && issue.iso !== fields.expiryDate) {
+    fields.issueDate = issue.iso; mark("issueDate", "Data rilascio");
+  }
+  if (!fields.issueDate) {
+    const placeDate = /\b[A-ZÀ-Þ][a-zà-ÿ' -]{2,30},\s*(\d{1,2}[.\/-]\d{1,2}[.\/-]\d{4})/.exec(text);
+    if (placeDate) {
+      const d = dates.find((x) => x.raw === placeDate[1]);
+      if (d && d.iso !== fields.expiryDate) {
+        fields.issueDate = d.iso; mark("issueDate", "Data rilascio");
+      }
+    }
+  }
+  if (!fields.issueDate && fields.validityStart) {
+    fields.issueDate = fields.validityStart;
+  }
+  // Ultima rete: se restano date plausibili non spiegate, la più lontana
+  // nel futuro è probabilmente la scadenza (mai date di footer vecchie).
+  if (!fields.expiryDate && dates.length) {
+    const today = todayZurichISO();
+    const future = dates.filter((d) => d.iso >= today);
+    if (future.length) {
+      fields.expiryDate = future[future.length - 1].iso;
+      mark("expiryDate", "Scadenza (da verificare)");
+    }
+  }
+
+  /* ---- Targa svizzera: CH TI 283867 / TI 283867 / TI-283867 ---- */
+  const plateRe = new RegExp(
+    `\\b(?:CH\\s*)?(${OCR_CANTONS.join("|")})[\\s-]?(\\d{3,6})\\b`);
+  const plateMatch = plateRe.exec(text.toUpperCase());
+  if (plateMatch) {
+    fields.plate = `${plateMatch[1]} ${plateMatch[2]}`;
+    mark("plate", "Targa");
+  }
+
+  /* ---- Numero permesso: "Permesso n° D 000381 2026" ---- */
+  const numberMatch =
+    /(?:permesso\s*n[°ºo.]?|n[°ºo.]\s*permesso|bewilligung\s*(?:nr\.?|n[°ºo.])|autorisation\s*n[°ºo.]?)[^A-Z0-9]{0,3}([A-Z]?\s?\d[\d\s/-]{3,14}\d)/i
+      .exec(text);
+  if (numberMatch) {
+    fields.permitNumber = numberMatch[1].replace(/\s+/g, " ").trim();
+    mark("permitNumber", "Numero permesso");
+  }
+
+  /* ---- Ente / cantone ---- */
+  if (/sezione della circolazione/i.test(text) && /ticino/i.test(text)) {
+    fields.issuer = "Cantone Ticino — Sezione della circolazione";
+    mark("issuer", "Ente");
+  } else {
+    for (const [name, label] of Object.entries(OCR_CANTON_NAMES)) {
+      if (lower.includes(name)) { fields.issuer = label; mark("issuer", "Ente"); break; }
+    }
+    if (!fields.issuer) {
+      const ustra = /ufficio federale delle strade|bundesamt für strassen|astra|ustra/i.exec(text);
+      if (ustra) { fields.issuer = "USTRA (federale)"; mark("issuer", "Ente"); }
+    }
+  }
+
+  /* ---- Tipo veicolo, marca, modello ---- */
+  const typeRules = [
+    [/semirimorchio|sattelanhänger|sattelanhanger|semi-remorque/i, "semirimorchio"],
+    [/autogru|autogrù|mobilkran|fahrzeugkran|grue mobile/i, "autogru"],
+    [/sollevatore|carrello elevatore|gabelstapler|chariot élévateur/i, "sollevatore"],
+    [/escavatore|bagger|pelleteuse/i, "escavatore"],
+    [/rimorchio|anhänger|anhanger|remorque/i, "rimorchio"],
+    [/autocarro|lastwagen|camion/i, "autocarro"],
+    [/furgone|lieferwagen|fourgon/i, "furgone"],
+  ];
+  for (const [re, type] of typeRules) {
+    if (re.test(text)) { fields.vehicleType = type; mark("vehicleType", "Tipo veicolo"); break; }
+  }
+  // Marca: valore dopo "Marca/Marke/Marque" (stessa riga o riga dopo),
+  // altrimenti marca nota presente nel testo.
+  const brandLabel = /marca|marke|marque/i.exec(text);
+  if (brandLabel) {
+    const after = text.slice(brandLabel.index + brandLabel[0].length,
+      brandLabel.index + brandLabel[0].length + 120);
+    const candidate = after
+      .split("\n").map((s) => s.trim())
+      .find((s) => /^[A-ZÀ-Þ][A-ZÀ-Þ0-9&.' -]{1,30}$/.test(s) && !/^(targa|schild|plaque|genere|art|genre)$/i.test(s));
+    if (candidate) { fields.brand = candidate; mark("brand", "Marca"); }
+  }
+  if (!fields.brand) {
+    const known = OCR_KNOWN_BRANDS.find((b) =>
+      new RegExp(`\\b${b.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(text));
+    if (known) { fields.brand = known; mark("brand", "Marca"); }
+  }
+  const modelMatch = /(?:modello|modell|modèle|modele|typ)\s*[:.]?\s+([A-Z0-9][A-Z0-9 .\/-]{1,24})/i.exec(text);
+  if (modelMatch && !/^(di|del|della|trasporto)/i.test(modelMatch[1].trim())) {
+    fields.model = modelMatch[1].trim();
+    mark("model", "Modello");
+  }
+  if (fields.brand || fields.vehicleType) {
+    const typeLabel = fields.vehicleType
+      ? fields.vehicleType.charAt(0).toUpperCase() + fields.vehicleType.slice(1) : "";
+    fields.vehicleName = [typeLabel, fields.brand, fields.model].filter(Boolean).join(" ").trim();
+  }
+
+  /* ---- Deroghe (tabella Ticino: "n" = normale, si ignora) ---- */
+  fields.length_m = ocrDerogation(text, /lunghezza|länge|longueur/i, "m", 5, 60);
+  if (fields.length_m !== null) mark("length_m", "Lunghezza");
+  fields.width_m = ocrDerogation(text, /larghezza|breite|largeur/i, "m", 2, 6);
+  if (fields.width_m !== null) mark("width_m", "Larghezza");
+  fields.height_m = ocrDerogation(text, /altezza|höhe|hauteur/i, "m", 2.5, 6);
+  if (fields.height_m !== null) mark("height_m", "Altezza");
+  fields.weight_t = ocrDerogation(text,
+    /peso\s+del\s+convoglio|peso\s+totale|gesamtgewicht|poids\s+total|peso/i, "(?:t|ton|1(?=[\\s:]))", 10, 300);
+  if (fields.weight_t !== null) mark("weight_t", "Peso");
+  fields.axle_load_t = ocrDerogation(text,
+    /carico\s+sull'asse|carico\s+assi|achslast|achslast|charge\s+par\s+essieu/i, "t", 5, 30);
+  if (fields.axle_load_t !== null) mark("axle_load_t", "Carico asse");
+
+  /* ---- Nome permesso, eccezione, ore autorizzate ---- */
+  if (/permesso\s+speciale|sonderbewilligung|autorisation\s+spéciale/i.test(text)) {
+    fields.permitName = "Permesso speciale";
+    mark("permitName", "Nome permesso");
+  }
+  const otherBits = [];
+  const exceptionAt = /genere\s+dell'eccezione/i.exec(text);
+  if (exceptionAt) {
+    const segment = text.slice(exceptionAt.index, exceptionAt.index + 220);
+    const kindLine = segment.split("\n").find((line) =>
+      ["lunghezza", "larghezza", "altezza", "peso"].filter((k) =>
+        new RegExp(`\\b${k}\\b`, "i").test(line)).length >= 2) || "";
+    const kinds = ["lunghezza", "larghezza", "altezza", "peso", "sporgenza"]
+      .filter((k) => new RegExp(`\\b${k}\\b`, "i").test(kindLine));
+    if (kinds.length) otherBits.push(`Eccezione: ${kinds.join(", ")}`);
+  }
+  const hoursMatch = /(?:ore\s+)?autorizzate\s*[:.]?\s*(\d{1,2}[:.]\d{2})\s+(\d{1,2}[:.]\d{2})/i.exec(text);
+  if (hoursMatch) otherBits.push(`Ore autorizzate ${hoursMatch[1]}–${hoursMatch[2]}`);
+  if (otherBits.length) {
+    fields.otherDerogations = otherBits.join("; ");
+    mark("otherDerogations", "Altre deroghe");
+  }
+
+  return { fields, found, text };
+}
+
+
 
 /* ============================================================================
    Tipi veicolo e icone SVG disegnate inline.
@@ -848,7 +1150,10 @@ function viewPanoramica() {
         <p class="lead">Permessi attivi ordinati per scadenza.
         Arancione = scade entro ${threshold} giorni.</p>
       </div>
-      ${isAdmin() ? `<button class="btn btn-primary" data-action="new-vehicle">➕ Nuovo veicolo</button>` : ""}
+      ${isAdmin() ? `<span class="head-actions">
+        <button class="btn btn-green" data-action="scan-permit">📄 Carica permesso e leggi dati</button>
+        <button class="btn btn-primary" data-action="new-vehicle">➕ Nuovo veicolo</button>
+      </span>` : ""}
     </div>
 
     <div class="stats">
@@ -923,7 +1228,10 @@ function viewVehicles() {
         <h2>Veicoli</h2>
         <p class="lead">Cerca per nome, marca, modello, targa, numero di flotta o permesso.</p>
       </div>
-      ${isAdmin() ? `<button class="btn btn-primary" data-action="new-vehicle">➕ Nuovo veicolo</button>` : ""}
+      ${isAdmin() ? `<span class="head-actions">
+        <button class="btn btn-green" data-action="scan-permit">📄 Carica permesso e leggi dati</button>
+        <button class="btn btn-primary" data-action="new-vehicle">➕ Nuovo veicolo</button>
+      </span>` : ""}
     </div>
 
     <div class="toolbar" role="search">
@@ -1043,6 +1351,7 @@ function viewVehicleDetail() {
           </dl>
           ${admin ? `<div class="vehicle-head-actions">
             <button class="btn btn-primary" data-action="new-permit" data-id="${esc(vehicle.id)}">➕ Aggiungi permesso</button>
+            <button class="btn btn-green" data-action="scan-permit" data-id="${esc(vehicle.id)}">📄 Carica permesso e leggi dati</button>
             <button class="btn btn-ghost" data-action="edit-vehicle" data-id="${esc(vehicle.id)}">✏️ Modifica veicolo</button>
             ${vehicle.is_archived
               ? `<button class="btn btn-green" data-action="restore-vehicle" data-id="${esc(vehicle.id)}">↩️ Ripristina veicolo</button>`
@@ -1709,6 +2018,422 @@ async function savePermitForm(form) {
   }
 }
 
+
+/* ---------------- Lettura automatica permesso (OCR gratis) ----------------
+   Librerie gratuite caricate solo quando servono (lazy):
+   - pdf.js: estrae il testo dai PDF con testo, renderizza le scansioni
+   - Tesseract.js: OCR italiano/tedesco/francese nel browser
+   Il documento non lascia mai il dispositivo: viene salvato solo
+   nell'archivio privato del portale quando l'admin conferma. */
+
+const OCR_PDFJS_URL = "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js";
+const OCR_PDFJS_WORKER = "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js";
+const OCR_TESSERACT_URL = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
+
+const ocrScriptCache = {};
+function loadScriptOnce(url) {
+  if (!ocrScriptCache[url]) {
+    ocrScriptCache[url] = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = url;
+      script.onload = () => resolve();
+      script.onerror = () => {
+        delete ocrScriptCache[url];
+        reject(new Error("Non riesco a scaricare lo strumento di lettura (controlla la connessione)."));
+      };
+      document.head.appendChild(script);
+    });
+  }
+  return ocrScriptCache[url];
+}
+
+// OCR di un canvas/immagine con progresso 0..1.
+async function ocrImage(source, onProgress) {
+  await loadScriptOnce(OCR_TESSERACT_URL);
+  const worker = await window.Tesseract.createWorker(["ita", "deu", "fra"], 1, {
+    logger: (m) => {
+      if (m.status === "recognizing text" && onProgress) onProgress(m.progress || 0);
+    },
+  });
+  try {
+    const { data } = await worker.recognize(source);
+    return data.text || "";
+  } finally {
+    await worker.terminate().catch(() => {});
+  }
+}
+
+// Legge il testo da PDF (testo o scansione) o foto. onProgress(frazione, messaggio)
+async function readPermitFileText(file, onProgress) {
+  const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+  if (!isPdf) {
+    onProgress(0.05, "Leggo la foto… (la prima volta scarica lo strumento, ci vuole un po')");
+    const bitmap = await createImageBitmap(file).catch(() => null);
+    let source = file;
+    if (bitmap) {
+      const scale = Math.min(1, 2400 / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(bitmap.width * scale);
+      canvas.height = Math.round(bitmap.height * scale);
+      canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      source = canvas;
+    }
+    return ocrImage(source, (p) => onProgress(0.1 + p * 0.85, "Leggo il testo della foto…"));
+  }
+
+  onProgress(0.05, "Apro il PDF…");
+  await loadScriptOnce(OCR_PDFJS_URL);
+  const pdfjs = window.pdfjsLib;
+  pdfjs.GlobalWorkerOptions.workerSrc = OCR_PDFJS_WORKER;
+  const buffer = await file.arrayBuffer();
+  const pdf = await pdfjs.getDocument({ data: buffer }).promise;
+  const pageCount = Math.min(pdf.numPages, 3);
+
+  // 1) PDF con testo vero: estrazione immediata, niente OCR.
+  let text = "";
+  for (let i = 1; i <= pageCount; i++) {
+    const page = await pdf.getPage(i);
+    const content = await page.getTextContent();
+    let lastY = null;
+    for (const item of content.items) {
+      const y = item.transform ? Math.round(item.transform[5]) : null;
+      if (lastY !== null && y !== null && Math.abs(y - lastY) > 2) text += "\n";
+      text += item.str + " ";
+      lastY = y;
+    }
+    text += "\n";
+    onProgress(0.05 + (i / pageCount) * 0.2, `Leggo il testo del PDF (pagina ${i} di ${pageCount})…`);
+  }
+  if (text.replace(/\s/g, "").length > 200) return text;
+
+  // 2) Scansione senza testo: renderizza e fai OCR pagina per pagina.
+  let ocrText = "";
+  for (let i = 1; i <= pageCount; i++) {
+    const page = await pdf.getPage(i);
+    const viewport = page.getViewport({ scale: 2.2 });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
+    const base = 0.25 + ((i - 1) / pageCount) * 0.7;
+    const pageText = await ocrImage(canvas, (p) =>
+      onProgress(base + (p * 0.7) / pageCount,
+        `È una scansione: leggo la pagina ${i} di ${pageCount}… (può volerci un minuto)`));
+    ocrText += pageText + "\n";
+    // I dati stanno quasi sempre in pagina 1: se li abbiamo, basta così.
+    const probe = parsePermitText(ocrText);
+    if (probe.fields.expiryDate && probe.fields.plate) break;
+  }
+  return ocrText;
+}
+
+// Stato temporaneo della scansione in corso (file + risultato parser).
+let pendingScan = null;
+
+function openScanForm(presetVehicleId = null) {
+  pendingScan = { file: null, presetVehicleId };
+  openModal(`
+    <h3>📄 Carica permesso e leggi dati</h3>
+    <p class="modal-sub">Carica il PDF o la foto del permesso: il portale legge i dati
+      <strong>gratis, sul tuo dispositivo</strong> (nessun servizio esterno) e compila il modulo.
+      Poi controlli tu e salvi: niente viene salvato senza la tua conferma.</p>
+    <div class="field">
+      <label for="scan-file">File del permesso (PDF o foto, massimo 20 MB)</label>
+      <input class="input" id="scan-file" type="file" accept=".pdf,image/*" />
+      <div class="hint">Consiglio: scansione dritta e leggibile. La prima lettura scarica lo
+        strumento gratuito e può richiedere un minuto; le successive sono più veloci.</div>
+    </div>
+    <div id="scan-progress" hidden>
+      <div class="ocr-progress-track"><div class="ocr-progress-bar" id="scan-progress-bar"></div></div>
+      <p class="hint" id="scan-progress-label">Lettura in corso…</p>
+    </div>
+    <div id="scan-error"></div>
+    <div class="btn-row">
+      <button class="btn btn-ghost" type="button" data-action="close-modal">Annulla</button>
+    </div>`, true);
+}
+
+async function handleScanFile(file) {
+  if (!file) return;
+  if (file.size > 20 * 1024 * 1024) {
+    toast("File troppo grande: massimo 20 MB.", "error");
+    return;
+  }
+  const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+  if (!isPdf && !file.type.startsWith("image/")) {
+    toast("Il file deve essere un PDF o una foto.", "error");
+    return;
+  }
+  const progressWrap = document.getElementById("scan-progress");
+  const bar = document.getElementById("scan-progress-bar");
+  const label = document.getElementById("scan-progress-label");
+  const errorBox = document.getElementById("scan-error");
+  if (progressWrap) progressWrap.hidden = false;
+  if (errorBox) errorBox.innerHTML = "";
+  const onProgress = (fraction, message) => {
+    if (bar) bar.style.width = `${Math.round(Math.min(1, Math.max(0, fraction)) * 100)}%`;
+    if (label && message) label.textContent = message;
+  };
+  try {
+    const text = await readPermitFileText(file, onProgress);
+    const result = parsePermitText(text);
+    pendingScan = { ...pendingScan, file, result };
+    openScanConfirmForm();
+  } catch (error) {
+    // Lettura fallita: si prosegue a mano, con il file già allegato.
+    pendingScan = { ...pendingScan, file, result: parsePermitText("") };
+    if (errorBox) {
+      errorBox.innerHTML = `<div class="form-warn">Non sono riuscito a leggere il documento
+        (${esc(friendlyError(error))}). Nessun problema: compila i campi a mano,
+        il file resta allegato.</div>
+        <div class="btn-row"><button class="btn btn-primary" type="button"
+          data-action="scan-manual">Continua a mano</button></div>`;
+    }
+    if (progressWrap) progressWrap.hidden = true;
+  }
+}
+
+function normalizePlate(plate) {
+  return String(plate || "").toUpperCase().replace(/^CH\s*/, "").replace(/[\s-]/g, "");
+}
+
+function scanFieldFound(result, label) {
+  return result.found.includes(label)
+    ? ` <span class="ocr-found-badge">✓ letto</span>` : "";
+}
+
+// Modulo di conferma: veicolo (esistente o nuovo) + permesso precompilato.
+function openScanConfirmForm() {
+  const { file, result, presetVehicleId } = pendingScan;
+  const f = result.fields;
+  const matched = f.plate
+    ? state.vehicles.find((v) => !v.is_archived && normalizePlate(v.plate) === normalizePlate(f.plate))
+    : null;
+  const preset = presetVehicleId ? vehicleById(presetVehicleId) : null;
+  const chosenVehicle = preset || matched;
+  const numVal = (v) => (v === null || v === undefined ? "" : fmtNum(v));
+  const typeOptions = [
+    ...VEHICLE_TYPES.map((t) => `<option value="${t.value}" ${f.vehicleType === t.value ? "selected" : ""}>${t.label}</option>`),
+    `<option value="altro">Altro (scrivi tu)</option>`,
+  ].join("");
+  const existingOptions = state.vehicles
+    .filter((v) => !v.is_archived)
+    .map((v) => `<option value="${esc(v.id)}" ${chosenVehicle && chosenVehicle.id === v.id ? "selected" : ""}>
+      ${esc(v.name || vehicleTypeLabel(v.type))}${v.plate ? ` — ${esc(v.plate)}` : ""}</option>`)
+    .join("");
+
+  openModal(`
+    <h3>Controlla i dati letti</h3>
+    <p class="modal-sub">File: <strong>${esc(file.name)}</strong> ·
+      ${result.found.length
+        ? `Ho trovato: ${esc(result.found.join(", "))}.`
+        : "Non ho trovato dati sicuri: compila a mano."}
+      <strong>Controlla soprattutto la scadenza</strong> prima di salvare.</p>
+    ${matched && !preset ? `<div class="form-ok">🚛 La targa <strong>${esc(f.plate)}</strong>
+      corrisponde al veicolo già registrato <strong>${esc(matched.name || "")}</strong>:
+      il permesso verrà agganciato a quello (puoi cambiarlo qui sotto).</div>` : ""}
+    <form id="scan-confirm-form">
+      <fieldset class="field">
+        <legend>Veicolo</legend>
+        <div class="field">
+          <label for="scan-vehicle-choice">Aggancia a</label>
+          <select class="input" id="scan-vehicle-choice">
+            <option value="new" ${chosenVehicle ? "" : "selected"}>➕ Nuovo veicolo (dati qui sotto)</option>
+            ${existingOptions}
+          </select>
+        </div>
+        <div id="scan-new-vehicle" ${chosenVehicle ? "hidden" : ""}>
+          <div class="form-grid">
+            <div class="field">
+              <label for="scan-vehicle-type">Tipo veicolo *${scanFieldFound(result, "Tipo veicolo")}</label>
+              <select class="input" id="scan-vehicle-type">${typeOptions}</select>
+            </div>
+            <div class="field">
+              <label for="scan-vehicle-name">Nome *</label>
+              <input class="input" id="scan-vehicle-name" type="text"
+                     value="${esc(f.vehicleName || "")}" placeholder="Es. Semirimorchio Rigaudo" />
+            </div>
+            <div class="field">
+              <label for="scan-vehicle-brand">Marca${scanFieldFound(result, "Marca")}</label>
+              <input class="input" id="scan-vehicle-brand" type="text" value="${esc(f.brand || "")}" />
+            </div>
+            <div class="field">
+              <label for="scan-vehicle-model">Modello${scanFieldFound(result, "Modello")}</label>
+              <input class="input" id="scan-vehicle-model" type="text" value="${esc(f.model || "")}" />
+            </div>
+            <div class="field">
+              <label for="scan-vehicle-plate">Targa${scanFieldFound(result, "Targa")}</label>
+              <input class="input" id="scan-vehicle-plate" type="text" value="${esc(f.plate || "")}" placeholder="Es. TI 123456" />
+            </div>
+            <div class="field">
+              <label for="scan-vehicle-fleet">Numero di flotta</label>
+              <input class="input" id="scan-vehicle-fleet" type="text" placeholder="Es. 12" />
+            </div>
+          </div>
+        </div>
+      </fieldset>
+
+      <fieldset class="field">
+        <legend>Permesso</legend>
+        <div class="form-grid">
+          <div class="field">
+            <label for="scan-permit-name">Nome / tipo permesso *${scanFieldFound(result, "Nome permesso")}</label>
+            <input class="input" id="scan-permit-name" type="text" required
+                   value="${esc(f.permitName || "Permesso speciale")}" />
+          </div>
+          <div class="field">
+            <label for="scan-permit-issuer">Ente / cantone${scanFieldFound(result, "Ente")}</label>
+            <input class="input" id="scan-permit-issuer" type="text" value="${esc(f.issuer || "")}" />
+          </div>
+          <div class="field">
+            <label for="scan-permit-number">Numero permesso${scanFieldFound(result, "Numero permesso")}</label>
+            <input class="input" id="scan-permit-number" type="text" value="${esc(f.permitNumber || "")}" />
+          </div>
+          <div class="field">
+            <label for="scan-permit-issue">Data rilascio${scanFieldFound(result, "Data rilascio")}</label>
+            <input class="input" id="scan-permit-issue" type="date" value="${esc(f.issueDate || "")}" />
+          </div>
+          <div class="field">
+            <label for="scan-permit-expiry">Data scadenza *${scanFieldFound(result, "Scadenza")}</label>
+            <input class="input ocr-expiry" id="scan-permit-expiry" type="date" required
+                   value="${esc(f.expiryDate || "")}" />
+            <div class="hint">⚠️ Verificala sul documento: è la data che fa partire gli avvisi.</div>
+          </div>
+        </div>
+        <div class="form-grid-3 keep-3">
+          <div class="field">
+            <label for="scan-permit-length">Lunghezza (m)${scanFieldFound(result, "Lunghezza")}</label>
+            <input class="input" id="scan-permit-length" type="text" inputmode="decimal" value="${esc(numVal(f.length_m))}" />
+          </div>
+          <div class="field">
+            <label for="scan-permit-width">Larghezza (m)${scanFieldFound(result, "Larghezza")}</label>
+            <input class="input" id="scan-permit-width" type="text" inputmode="decimal" value="${esc(numVal(f.width_m))}" />
+          </div>
+          <div class="field">
+            <label for="scan-permit-height">Altezza (m)${scanFieldFound(result, "Altezza")}</label>
+            <input class="input" id="scan-permit-height" type="text" inputmode="decimal" value="${esc(numVal(f.height_m))}" />
+          </div>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label for="scan-permit-weight">Peso totale (t)${scanFieldFound(result, "Peso")}</label>
+            <input class="input" id="scan-permit-weight" type="text" inputmode="decimal" value="${esc(numVal(f.weight_t))}" />
+          </div>
+          <div class="field">
+            <label for="scan-permit-axle">Carico assi (t)${scanFieldFound(result, "Carico asse")}</label>
+            <input class="input" id="scan-permit-axle" type="text" inputmode="decimal" value="${esc(numVal(f.axle_load_t))}" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="scan-permit-other">Altre deroghe${scanFieldFound(result, "Altre deroghe")}</label>
+          <input class="input" id="scan-permit-other" type="text" value="${esc(f.otherDerogations || "")}" />
+        </div>
+      </fieldset>
+
+      <details class="ocr-raw">
+        <summary>Testo letto dal documento (per controllo)</summary>
+        <pre>${esc(result.text.slice(0, 6000) || "(nessun testo letto)")}</pre>
+      </details>
+
+      <label class="checkline" for="scan-confirm-expiry">
+        <input type="checkbox" id="scan-confirm-expiry" />
+        Ho controllato la data di scadenza sul documento
+      </label>
+
+      <div class="btn-row">
+        <button class="btn btn-primary" type="submit" id="scan-submit">Salva veicolo e permesso</button>
+        <button class="btn btn-ghost" type="button" data-action="close-modal">Annulla</button>
+      </div>
+    </form>`, true);
+}
+
+async function saveScanConfirmForm() {
+  const sb = state.supabase;
+  const { file } = pendingScan || {};
+  if (!file) { toast("File non trovato: ricarica il permesso.", "error"); return; }
+  if (!document.getElementById("scan-confirm-expiry").checked) {
+    toast("Spunta «Ho controllato la data di scadenza» prima di salvare.", "error");
+    return;
+  }
+  const expiry = document.getElementById("scan-permit-expiry").value;
+  const issue = document.getElementById("scan-permit-issue").value || null;
+  const name = document.getElementById("scan-permit-name").value.trim();
+  if (!name) { toast("Dai un nome al permesso.", "error"); return; }
+  if (!parseCivilDate(expiry)) { toast("Inserisci la data di scadenza del permesso.", "error"); return; }
+  if (issue && issue > expiry) { toast("La data di rilascio è dopo la scadenza: controlla le date.", "error"); return; }
+  const numbers = {
+    length_m: readNumberField("scan-permit-length"),
+    width_m: readNumberField("scan-permit-width"),
+    height_m: readNumberField("scan-permit-height"),
+    weight_t: readNumberField("scan-permit-weight"),
+    axle_load_t: readNumberField("scan-permit-axle"),
+  };
+  if (Object.values(numbers).some((n) => Number.isNaN(n))) {
+    toast("Controlla le deroghe numeriche: usa numeri come 25,5 (virgola per i decimali).", "error");
+    return;
+  }
+
+  const choice = document.getElementById("scan-vehicle-choice").value;
+  const submitBtn = document.getElementById("scan-submit");
+  submitBtn.disabled = true;
+  submitBtn.textContent = "Salvataggio…";
+  let uploadedPath = null;
+  let createdVehicleId = null;
+  try {
+    let vehicleId = choice !== "new" ? choice : null;
+    if (!vehicleId) {
+      const type = document.getElementById("scan-vehicle-type").value;
+      const vehicleName = document.getElementById("scan-vehicle-name").value.trim();
+      if (!vehicleName) { toast("Dai un nome al veicolo.", "error"); submitBtn.disabled = false; submitBtn.textContent = "Salva veicolo e permesso"; return; }
+      const { data, error } = await sb.from("vehicles").insert({
+        type: type === "altro" ? "altro" : type,
+        name: vehicleName,
+        brand: document.getElementById("scan-vehicle-brand").value.trim() || null,
+        model: document.getElementById("scan-vehicle-model").value.trim() || null,
+        plate: document.getElementById("scan-vehicle-plate").value.trim() || null,
+        fleet_number: document.getElementById("scan-vehicle-fleet").value.trim() || null,
+        icon: defaultIconForType(type),
+        created_by: state.profile.id,
+      }).select().single();
+      if (error) throw error;
+      vehicleId = data.id;
+      createdVehicleId = data.id;
+    }
+
+    uploadedPath = `vehicles/${vehicleId}/permits/${Date.now()}-${sanitizeFileName(file.name)}`;
+    await uploadToBucket(uploadedPath, file);
+    const { error } = await sb.from("permits").insert({
+      vehicle_id: vehicleId,
+      name,
+      issuer: document.getElementById("scan-permit-issuer").value.trim() || null,
+      permit_number: document.getElementById("scan-permit-number").value.trim() || null,
+      issue_date: issue,
+      expiry_date: expiry,
+      ...numbers,
+      other_derogations: document.getElementById("scan-permit-other").value.trim() || null,
+      file_path: uploadedPath,
+      file_name: file.name,
+      status: "active",
+      created_by: state.profile.id,
+    });
+    if (error) throw error;
+
+    pendingScan = null;
+    closeModal();
+    toast(createdVehicleId ? "Veicolo e permesso salvati." : "Permesso salvato sul veicolo.", "success");
+    state.view = "veicolo";
+    state.selectedVehicleId = vehicleId;
+    await refresh();
+  } catch (error) {
+    if (uploadedPath) await removeFromBucket(uploadedPath).catch(() => {});
+    toast(friendlyError(error) + (createdVehicleId
+      ? " Il veicolo è stato creato: aggiungi il permesso dalla sua scheda." : ""), "error");
+    submitBtn.disabled = false;
+    submitBtn.textContent = "Salva veicolo e permesso";
+  }
+}
+
+
 /* ------------------------------ Azioni ------------------------------ */
 
 // Apre il file del permesso con URL firmata valida 60 secondi.
@@ -2030,6 +2755,12 @@ if (typeof document !== "undefined") {
       case "new-permit":
         if (isAdmin()) openPermitForm(el.dataset.id, null, "new");
         break;
+      case "scan-permit":
+        if (isAdmin()) openScanForm(el.dataset.id || null);
+        break;
+      case "scan-manual":
+        if (isAdmin() && pendingScan) openScanConfirmForm();
+        break;
       case "edit-permit": {
         const permit = state.permits.find((p) => p.id === el.dataset.id);
         if (isAdmin() && permit) openPermitForm(permit.vehicle_id, permit, "edit");
@@ -2100,6 +2831,11 @@ if (typeof document !== "undefined") {
         preview.innerHTML = `<div class="photo-preview"><img alt="Anteprima foto veicolo" src="${URL.createObjectURL(file)}" /></div>
           <div class="hint">Anteprima: la foto sostituirà l'icona dopo il salvataggio.</div>`;
       }
+    } else if (el.id === "scan-file") {
+      if (isAdmin()) await handleScanFile(el.files[0]);
+    } else if (el.id === "scan-vehicle-choice") {
+      const wrap = document.getElementById("scan-new-vehicle");
+      if (wrap) wrap.hidden = el.value !== "new";
     } else if (el.dataset && el.dataset.profileRole) {
       if (isAdmin()) await changeProfileRole(el.dataset.profileRole, el.value, el);
     }
@@ -2145,6 +2881,8 @@ if (typeof document !== "undefined") {
       if (isAdmin()) await saveVehicleForm(form);
     } else if (form.id === "permit-form") {
       if (isAdmin()) await savePermitForm(form);
+    } else if (form.id === "scan-confirm-form") {
+      if (isAdmin()) await saveScanConfirmForm();
     } else if (form.id === "notification-settings-form") {
       if (isAdmin()) await saveNotificationSettings(form);
     } else if (form.id === "invite-form") {

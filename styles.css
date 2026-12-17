@@ -562,3 +562,27 @@ table.list tr.row-inactive td { color: var(--muted); }
   .permit-row-expiry { text-align: left; }
   .stats { grid-template-columns: 1fr 1fr; }
 }
+
+/* ---------- Lettura automatica permesso (OCR) ---------- */
+.head-actions { display: inline-flex; gap: 9px; flex-wrap: wrap; }
+.ocr-progress-track {
+  height: 12px; border-radius: 999px; background: var(--grey-bg);
+  overflow: hidden; margin: 6px 0 4px;
+}
+.ocr-progress-bar {
+  height: 100%; width: 0%; border-radius: 999px;
+  background: linear-gradient(90deg, var(--brand), var(--warning));
+  transition: width 0.3s ease;
+}
+.ocr-found-badge {
+  background: var(--ok-bg); color: #166534; border-radius: 999px;
+  padding: 1px 8px; font-size: 0.72rem; font-weight: 700; white-space: nowrap;
+}
+.input.ocr-expiry { border-color: var(--warning); box-shadow: 0 0 0 3px rgba(234, 88, 12, 0.18); }
+.ocr-raw { margin: 4px 0 14px; }
+.ocr-raw summary { cursor: pointer; font-weight: 600; font-size: 0.9rem; color: var(--brand-dark); }
+.ocr-raw pre {
+  white-space: pre-wrap; word-break: break-word; font-size: 0.8rem;
+  background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: 12px; padding: 12px; max-height: 260px; overflow: auto;
+}
