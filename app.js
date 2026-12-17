@@ -840,6 +840,9 @@ const state = {
     expired_reminders_enabled: true,
   },
   view: "panoramica",       // panoramica | veicoli | veicolo | impostazioni | profilo
+  simpleView: null,         // null = preferenza salvata/default per ruolo e schermo
+  simpleFilter: "tutti",    // tutti | scaduto | in-scadenza | valido
+  simpleSearch: "",
   selectedVehicleId: null,
   panoramicaFilter: "tutti", // tutti | scaduto | in-scadenza | valido
   vehicleSearch: "",
@@ -908,6 +911,47 @@ function roleBadgeClass(role) {
   if (role === "admin") return "role-admin";
   if (role === "manager") return "role-manager";
   return "role-viewer";
+}
+
+/* Vista semplice smartphone: preferenza per dispositivo e utente in
+   localStorage. Default senza preferenza: attiva su schermi <= 820px
+   per gestore e solo visualizzazione; l'amministratore parte dalla
+   vista completa anche sul telefono e la accende lui se vuole. */
+function simpleViewStorageKey() {
+  const me = state.profile || {};
+  return `permessi-speciali:vista-semplice:${me.id || me.email || "utente"}`;
+}
+function storedSimpleViewPreference() {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const value = localStorage.getItem(simpleViewStorageKey());
+    if (value === "1") return true;
+    if (value === "0") return false;
+  } catch (e) { /* localStorage non disponibile: si usa il default */ }
+  return null;
+}
+function isSimpleView() {
+  if (state.simpleView !== null && state.simpleView !== undefined) return Boolean(state.simpleView);
+  const stored = storedSimpleViewPreference();
+  if (stored !== null) return stored;
+  const width = typeof window !== "undefined" && window.innerWidth ? window.innerWidth : 1024;
+  return width <= 820 && !isAdmin();
+}
+function setSimpleView(enabled) {
+  state.simpleView = Boolean(enabled);
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(simpleViewStorageKey(), enabled ? "1" : "0");
+    }
+  } catch (e) { /* la scelta vale comunque per questa sessione */ }
+}
+function simpleViewToggleHTML(extraClass = "") {
+  const active = isSimpleView();
+  return `<button type="button" class="simple-toggle ${active ? "active" : ""} ${extraClass}"
+            data-action="toggle-simple" aria-pressed="${active}"
+            title="${active ? "Torna alla vista completa" : "Passa alla vista semplice per smartphone"}">
+            📱 Vista semplice <span class="simple-toggle-state">${active ? "Attiva" : "Disattiva"}</span>
+          </button>`;
 }
 
 function orangeThreshold() {
@@ -1324,7 +1368,11 @@ function renderApp() {
       });
   }
   const me = state.profile;
-  const tabs = [
+  const simple = isSimpleView();
+  const tabs = simple ? [
+    ["panoramica", "🏠 Inizio"],
+    ["veicoli", "🚛 Veicoli"],
+  ] : [
     ["panoramica", "📋 Panoramica"],
     ["veicoli", "🚛 Veicoli"],
   ];
@@ -1343,6 +1391,7 @@ function renderApp() {
           </span>
         </div>
         <div class="spacer"></div>
+        ${simpleViewToggleHTML()}
         <div class="user-chip">
           <span class="avatar" aria-hidden="true">${esc(initials(me.full_name, me.email))}</span>
           <span class="user-name"><strong>${esc(me.full_name || me.email)}</strong></span>
@@ -1358,7 +1407,7 @@ function renderApp() {
           </button>`).join("")}
       </nav>
     </header>
-    <main class="page">${renderView()}</main>
+    <main class="page ${simple ? "simple-page" : ""}">${renderView()}</main>
     ${copyrightFooter()}`;
   hydratePhotos($app);
   for (const [id, value] of Object.entries(preserved)) {
@@ -1371,11 +1420,11 @@ function renderApp() {
 
 function renderView() {
   switch (state.view) {
-    case "veicoli": return viewVehicles();
+    case "veicoli": return isSimpleView() ? viewSimpleVehicles() : viewVehicles();
     case "veicolo": return viewVehicleDetail();
     case "impostazioni": return isAdmin() ? viewSettings() : viewPanoramica();
     case "profilo": return viewProfile();
-    default: return viewPanoramica();
+    default: return isSimpleView() ? viewSimpleHome() : viewPanoramica();
   }
 }
 
@@ -1402,6 +1451,160 @@ function vehicleChipsHTML(vehicle) {
   if (vehicle.fleet_number) chips.push(`<span class="fleet-chip">N. ${esc(vehicle.fleet_number)}</span>`);
   if (vehicle.is_archived) chips.push(`<span class="status-pill status-archiviato">Archiviato</span>`);
   return chips.join(" ");
+}
+
+
+/* ------------------------- Vista semplice ------------------------- */
+
+function simpleQuickActionsHTML() {
+  if (!canEdit() && !isAdmin()) return "";
+  return `<div class="simple-actions">
+    ${canEdit() ? `
+      <button class="btn btn-green simple-action" data-action="scan-permit">📄 Carica permesso e leggi dati</button>
+      <button class="btn btn-green simple-action" data-action="scan-bulk">📚 Carica tanti permessi insieme</button>
+      <button class="btn btn-primary simple-action" data-action="new-vehicle">➕ Nuovo veicolo</button>` : ""}
+    ${isAdmin() ? `<button class="btn btn-ghost simple-action" data-action="goto" data-view="impostazioni">⚙️ Impostazioni</button>` : ""}
+  </div>`;
+}
+
+function simplePermitMatches(permit, query) {
+  if (!query) return true;
+  const vehicle = vehicleById(permit.vehicle_id) || {};
+  const haystack = normalizeText([
+    vehicle.name, vehicle.brand, vehicle.model, vehicle.plate,
+    vehicle.fleet_number, vehicle.type, vehicleTypeLabel(vehicle.type),
+    permit.name, permit.issuer, permit.permit_number,
+  ].filter(Boolean).join(" "));
+  return query.split(/\s+/).every((word) => haystack.includes(word));
+}
+
+function simplePermitCardHTML(permit) {
+  const vehicle = vehicleById(permit.vehicle_id);
+  const status = statusOfPermit(permit);
+  const days = daysUntil(permit.expiry_date);
+  const vehicleName = vehicle ? (vehicle.name || vehicleTypeLabel(vehicle.type)) : "Veicolo";
+  const metaBits = [];
+  if (vehicle) {
+    metaBits.push(vehicleTypeLabel(vehicle.type));
+    if (vehicle.plate) metaBits.push(`Targa ${vehicle.plate}`);
+    if (vehicle.fleet_number) metaBits.push(`Flotta n. ${vehicle.fleet_number}`);
+  }
+  return `
+    <button type="button" class="simple-permit-card st-${status}"
+            data-action="open-vehicle" data-id="${esc(permit.vehicle_id)}">
+      <span class="simple-permit-top">
+        ${vehicle ? vehicleThumbHTML(vehicle) : ""}
+        <span class="simple-permit-main">
+          <span class="simple-vehicle-name">${esc(vehicleName)}</span>
+          <span class="simple-permit-meta">${esc(metaBits.join(" · "))}</span>
+          <span class="simple-permit-name">${esc(permit.name || "Permesso")}</span>
+        </span>
+        ${statusPill(status)}
+      </span>
+      <span class="simple-expiry st-${status}">
+        <span>Scadenza <strong>${fmtDate(permit.expiry_date)}</strong></span>
+        <strong>${esc(statusLabel(status))} · ${esc(daysLabel(days))}</strong>
+      </span>
+    </button>`;
+}
+
+function simpleResultsHTML() {
+  const query = normalizeText(state.simpleSearch).trim();
+  const permits = activePermits().filter((permit) =>
+    (state.simpleFilter === "tutti" || statusOfPermit(permit) === state.simpleFilter)
+    && simplePermitMatches(permit, query));
+  if (!permits.length) {
+    return emptyHTML(activePermits().length
+      ? "Nessun permesso trovato. Prova a cambiare ricerca o filtro."
+      : "Non ci sono ancora permessi attivi.");
+  }
+  return `<div class="simple-permit-list">${permits.map(simplePermitCardHTML).join("")}</div>`;
+}
+
+function refreshSimpleResults() {
+  const box = document.getElementById("simple-results");
+  if (!box) return;
+  box.innerHTML = simpleResultsHTML();
+  hydratePhotos(box);
+}
+
+function viewSimpleHome() {
+  const me = state.profile;
+  const firstName = String(me.full_name || me.email || "").trim().split(/\s+/)[0];
+  const permits = activePermits();
+  const counts = { scaduto: 0, "in-scadenza": 0, valido: 0 };
+  for (const permit of permits) counts[statusOfPermit(permit)] += 1;
+  const counter = (key, cls, label) => `
+    <button type="button" class="simple-counter ${cls} ${state.simpleFilter === key ? "selected" : ""}"
+            data-action="simple-filter" data-filter="${key}"
+            aria-pressed="${state.simpleFilter === key}">
+      <span class="simple-counter-value">${counts[key]}</span>
+      <span class="simple-counter-label">${label}</span>
+    </button>`;
+  return `
+    <section class="simple-hero">
+      <p class="simple-hello">Ciao ${esc(firstName)} 👋</p>
+      <h2>Scadenze permessi</h2>
+      <p><span class="role-badge ${roleBadgeClass(me.role)}">${esc(roleLabel(me.role))}</span></p>
+      <p class="simple-hero-sub">Tocca un contatore per filtrare, tocca un permesso per aprire la scheda del veicolo e i suoi file.</p>
+    </section>
+
+    <div class="simple-counters">
+      ${counter("scaduto", "red", "🔴 Scaduti")}
+      ${counter("in-scadenza", "orange", "🟠 In scadenza")}
+      ${counter("valido", "green", "🟢 Validi")}
+    </div>
+    ${state.simpleFilter !== "tutti" ? `
+      <button type="button" class="btn btn-ghost simple-clear-filter" data-action="simple-filter" data-filter="tutti">
+        Mostra tutti i permessi
+      </button>` : ""}
+
+    <div class="field simple-search-field">
+      <label for="simple-search">🔎 Cerca veicolo, targa, flotta o permesso</label>
+      <input class="input simple-search" id="simple-search" type="search" autocomplete="off"
+             placeholder="Es. autogru, TI 123456, flotta 12…"
+             value="${esc(state.simpleSearch)}" />
+    </div>
+
+    ${simpleQuickActionsHTML()}
+
+    <h3 class="simple-list-title">${state.simpleFilter === "tutti"
+      ? "Tutti i permessi, dal più urgente"
+      : `Permessi: ${statusLabel(state.simpleFilter).toLowerCase()}`}</h3>
+    <div id="simple-results">${simpleResultsHTML()}</div>`;
+}
+
+function viewSimpleVehicles() {
+  const query = normalizeText(state.simpleSearch).trim();
+  const vehicles = state.vehicles.filter((vehicle) => {
+    if (vehicle.is_archived) return false;
+    if (!query) return true;
+    const permitText = permitsOfVehicle(vehicle.id)
+      .map((permit) => [permit.name, permit.issuer, permit.permit_number].filter(Boolean).join(" "))
+      .join(" ");
+    const haystack = normalizeText([
+      vehicle.name, vehicle.brand, vehicle.model, vehicle.plate,
+      vehicle.fleet_number, vehicle.type, vehicleTypeLabel(vehicle.type), permitText,
+    ].filter(Boolean).join(" "));
+    return query.split(/\s+/).every((word) => haystack.includes(word));
+  });
+  return `
+    <section class="simple-hero compact">
+      <h2>🚛 Veicoli</h2>
+      <p class="simple-hero-sub">Tocca un veicolo per vedere permessi, scadenze e file.</p>
+    </section>
+    <div class="field simple-search-field">
+      <label for="simple-vehicle-search">🔎 Cerca veicolo, targa o flotta</label>
+      <input class="input simple-search" id="simple-vehicle-search" type="search" autocomplete="off"
+             placeholder="Es. autogru, TI 123456, flotta 12…"
+             value="${esc(state.simpleSearch)}" />
+    </div>
+    ${simpleQuickActionsHTML()}
+    ${vehicles.length
+      ? `<div class="vehicle-grid simple-vehicle-grid">${vehicles.map(vehicleCardHTML).join("")}</div>`
+      : `<div class="card">${emptyHTML(state.vehicles.length
+          ? "Nessun veicolo trovato con questa ricerca."
+          : "Non ci sono ancora veicoli registrati.")}</div>`}`;
 }
 
 /* ------------------------------ Panoramica ------------------------------ */
@@ -1858,6 +2061,12 @@ function viewProfile() {
             ? " — puoi aggiungere e modificare veicoli, permessi e file. Impostazioni e accessi sono riservati all'amministratore."
             : " — puoi consultare veicoli e scadenze, senza modificare."}</dd>
       </dl>
+    </div>
+    <div class="card">
+      <h3>📱 Visualizzazione</h3>
+      <p class="card-sub">La vista semplice è ordinata e grande, pensata per il telefono.
+      La scelta resta salvata su questo dispositivo.</p>
+      ${simpleViewToggleHTML("in-profile")}
     </div>
     <div class="card">
       <h3>🔐 Cambia password</h3>
@@ -3630,7 +3839,7 @@ if (typeof document !== "undefined") {
 
     // Cambiare sezione/uscire con un modulo in pagina compilato e non
     // salvato (impostazioni, invito, password): prima conferma.
-    if (pageFormDirty && ["goto", "open-vehicle", "logout", "reload"].includes(action)) {
+    if (pageFormDirty && ["goto", "open-vehicle", "logout", "reload", "toggle-simple"].includes(action)) {
       const sameView = action === "goto" && el.dataset.view === state.view;
       if (!sameView) {
         const discard = await askDiscardConfirm(
@@ -3657,6 +3866,15 @@ if (typeof document !== "undefined") {
         break;
       case "panoramica-filter":
         state.panoramicaFilter = el.dataset.filter;
+        renderApp();
+        break;
+      case "toggle-simple":
+        setSimpleView(!isSimpleView());
+        renderApp();
+        window.scrollTo({ top: 0 });
+        break;
+      case "simple-filter":
+        state.simpleFilter = state.simpleFilter === el.dataset.filter ? "tutti" : el.dataset.filter;
         renderApp();
         break;
       case "logout":
@@ -3830,6 +4048,18 @@ if (typeof document !== "undefined") {
     if (event.target.id === "vehicle-search") {
       state.vehicleSearch = event.target.value;
       refreshVehicleResults();
+    } else if (event.target.id === "simple-search") {
+      state.simpleSearch = event.target.value;
+      refreshSimpleResults();
+    } else if (event.target.id === "simple-vehicle-search") {
+      state.simpleSearch = event.target.value;
+      const cursor = event.target.selectionStart;
+      renderApp();
+      const input = document.getElementById("simple-vehicle-search");
+      if (input) {
+        input.focus();
+        try { input.setSelectionRange(cursor, cursor); } catch (e) { /* ricerca già aggiornata */ }
+      }
     } else if (event.target.dataset && event.target.dataset.bulkField && bulkState) {
       const row = bulkState.rows[Number(event.target.dataset.bulkIndex)];
       if (row && !row.saved) {
