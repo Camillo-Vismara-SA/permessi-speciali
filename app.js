@@ -800,6 +800,7 @@ const state = {
     warning_days: [...DEFAULT_WARNING_DAYS],
     recipients: [],
     orange_threshold_days: DEFAULT_ORANGE_THRESHOLD,
+    expired_reminders_enabled: true,
   },
   view: "panoramica",       // panoramica | veicoli | veicolo | impostazioni | profilo
   selectedVehicleId: null,
@@ -1690,8 +1691,9 @@ function viewSettings() {
 
     <div class="card">
       <h3>🔔 Notifiche scadenze via email</h3>
-      <p class="card-sub">Email automatiche prima della scadenza dei permessi.
-      La soglia arancione decide da quanti giorni prima un permesso è «in scadenza» nel portale.</p>
+      <p class="card-sub">Email automatiche prima della scadenza dei permessi, più un promemoria
+      ogni giorno per quelli già scaduti. La soglia arancione decide da quanti giorni prima un
+      permesso è «in scadenza» nel portale.</p>
       <form id="notification-settings-form">
         <div class="switch-row">
           <span>
@@ -1700,6 +1702,17 @@ function viewSettings() {
           </span>
           <label class="switch">
             <input type="checkbox" id="notif-enabled" ${s.enabled ? "checked" : ""} aria-label="Notifiche attive" />
+            <span class="switch-track" aria-hidden="true"></span>
+          </label>
+        </div>
+        <div class="switch-row">
+          <span>
+            <span class="switch-label">⚠️ Promemoria giornaliero permessi scaduti</span><br>
+            <span class="switch-hint">Ogni mattina un'unica email con tutti i permessi già scaduti,
+            finché non li rinnovi o li archivi nel portale. Vale anche per un permesso caricato già scaduto.</span>
+          </span>
+          <label class="switch">
+            <input type="checkbox" id="notif-expired-reminders" ${s.expired_reminders_enabled !== false ? "checked" : ""} aria-label="Promemoria giornaliero permessi scaduti" />
             <span class="switch-track" aria-hidden="true"></span>
           </label>
         </div>
@@ -3382,6 +3395,8 @@ async function setVehicleArchived(vehicleId, archived) {
 
 async function saveNotificationSettings(form) {
   const enabled = document.getElementById("notif-enabled").checked;
+  const expiredRemindersEl = document.getElementById("notif-expired-reminders");
+  const expiredReminders = expiredRemindersEl ? expiredRemindersEl.checked : true;
   const warningRaw = document.getElementById("notif-warning-days").value.trim();
   const thresholdRaw = document.getElementById("notif-orange-threshold").value.trim();
   const recipientsRaw = document.getElementById("notif-recipients").value;
@@ -3415,15 +3430,29 @@ async function saveNotificationSettings(form) {
   const submitBtn = form.querySelector('[type="submit"]');
   submitBtn.disabled = true;
   try {
-    const { data, error } = await state.supabase.from("notification_settings")
-      .update({
-        enabled,
-        warning_days: warningDays,
-        recipients,
-        orange_threshold_days: threshold,
-      })
+    const payload = {
+      enabled,
+      warning_days: warningDays,
+      recipients,
+      orange_threshold_days: threshold,
+      expired_reminders_enabled: expiredReminders,
+    };
+    let { data, error } = await state.supabase.from("notification_settings")
+      .update(payload)
       .eq("id", 1)
       .select().single();
+    if (error && /expired_reminders_enabled/.test(error.message || "")) {
+      // Colonna non ancora creata (migrazione-promemoria-scaduti.sql
+      // non eseguita): salva il resto, il promemoria resta attivo.
+      delete payload.expired_reminders_enabled;
+      ({ data, error } = await state.supabase.from("notification_settings")
+        .update(payload)
+        .eq("id", 1)
+        .select().single());
+      if (!error) {
+        toast("Impostazioni salvate. Per spegnere il promemoria scaduti serve prima la migrazione su Supabase.", "error");
+      }
+    }
     if (error) throw error;
     state.settings = { ...state.settings, ...data };
     pageFormDirty = "";

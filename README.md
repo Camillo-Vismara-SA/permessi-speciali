@@ -299,8 +299,19 @@ sola**, quella più urgente, con i giorni reali rimanenti; la soglia
 successiva (3 giorni) arriva regolarmente. Se vuoi anche un avviso il
 giorno stesso della scadenza, aggiungi `0` ai preavvisi.
 Se più permessi scadono con la stessa soglia lo stesso giorno, arriva
-**una sola email di riepilogo**. I permessi già scaduti non vengono
-notificati: nel portale sono rossi.
+**una sola email di riepilogo**.
+
+**Permessi già scaduti:** ogni mattina parte **un'unica email di
+promemoria** (oggetto «⚠️ Permesso SCADUTO…», elenco dal più vecchio)
+con tutti i permessi scaduti e non ancora rinnovati, e si ripete
+**ogni giorno** finché non registri il rinnovo o archivi il permesso.
+Vale anche per un permesso caricato già scaduto: la prima email
+arriva la mattina dopo. Si può spegnere in **Impostazioni →
+Notifiche scadenze** con l'interruttore «Promemoria giornaliero
+permessi scaduti» (attivo di partenza; su un database già esistente
+serve eseguire una volta `supabase/migrazione-promemoria-scaduti.sql`
+in SQL Editor e redeployare la Edge Function `notify-expiries` con
+**Verify JWT spento**, come al passo 7).
 
 ## Passo 9 — Impostazioni notifiche e inviti, dall'app
 
@@ -309,7 +320,9 @@ Da ora in poi si fa tutto dal portale, senza SQL.
 1. Accedi come amministratore e apri **Impostazioni**.
 2. **Notifiche scadenze via email:** controlla che siano attive,
    imposta **Preavvisi (giorni prima della scadenza)** (di partenza
-   30, 14, 7, 3), **Email destinatari** (puoi metterne più di uno,
+   30, 14, 7, 3), l'interruttore **Promemoria giornaliero permessi
+   scaduti** (email ogni mattina finché un permesso resta scaduto),
+   **Email destinatari** (puoi metterne più di uno,
    uno per riga) e **Soglia arancione (giorni)** (entro quanti giorni
    una scadenza è mostrata in arancione; di partenza 30).
 3. **Invita una persona:** sempre in Impostazioni, inserisci nome e

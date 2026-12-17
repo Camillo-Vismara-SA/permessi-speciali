@@ -105,6 +105,7 @@ create table if not exists public.notification_settings (
   recipients            text[] not null default '{}',
   orange_threshold_days integer not null default 30
                         check (orange_threshold_days >= 0),
+  expired_reminders_enabled boolean not null default true,
   updated_by            uuid references public.profiles (id) on delete set null,
   updated_at            timestamptz not null default now()
 );
@@ -115,6 +116,13 @@ create table if not exists public.notification_settings (
 -- massimo UNA email, anche se il cron gira due volte o salta un giorno.
 -- Se il permesso viene rinnovato (nuova expiry_date), le soglie
 -- ripartono da zero per la nuova scadenza.
+-- Promemoria giornaliero permessi SCADUTI: warning_days negativo
+-- (es. -3 = scaduto da 3 giorni), così ogni giorno ha la sua chiave:
+-- niente doppioni lo stesso giorno, promemoria nuovo il giorno dopo,
+-- finché il permesso resta scaduto (rinnovo/archiviazione lo fermano).
+-- L'interruttore è notification_settings.expired_reminders_enabled
+-- (default attivo; su database esistenti vedi
+-- supabase/migrazione-promemoria-scaduti.sql).
 create table if not exists public.notification_log (
   id           uuid primary key default gen_random_uuid(),
   permit_id    uuid not null references public.permits (id) on delete cascade,
@@ -184,6 +192,7 @@ alter table public.notification_settings
   add column if not exists warning_days integer[] not null default '{30,14,7,3}',
   add column if not exists recipients text[] not null default '{}',
   add column if not exists orange_threshold_days integer not null default 30,
+  add column if not exists expired_reminders_enabled boolean not null default true,
   add column if not exists updated_by uuid references public.profiles (id) on delete set null,
   add column if not exists updated_at timestamptz not null default now();
 
