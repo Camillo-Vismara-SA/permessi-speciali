@@ -1,0 +1,636 @@
+-- ============================================================================
+-- Permessi speciali eccezionali — Camillo Vismara SA
+-- Schema Supabase (Postgres + Auth + RLS + Storage).
+--
+-- Esegui questo file UNA volta in Supabase Dashboard > SQL Editor > Run.
+-- È idempotente: rieseguirlo non cancella i dati e non deve dare errori
+-- (tabelle "if not exists", colonne aggiunte "if not exists", policy e
+-- trigger ricreati, seed con "on conflict do nothing").
+--
+-- ATTENZIONE: questo è un progetto Supabase SEPARATO dalla piattaforma
+-- ferie (ruoli diversi: qui admin/viewer, lì admin/dipendente; dati e
+-- file separati). Non eseguire questo file nel progetto delle ferie.
+--
+-- Modello di sicurezza:
+--   * Accesso solo su invito (registrazione libera chiusa da dashboard,
+--     vedi README): ogni utente Auth ha un profilo con ruolo
+--     'admin' (modifica tutto) o 'viewer' (sola visualizzazione).
+--   * Gli utenti attivi (admin o viewer) vedono veicoli, permessi,
+--     impostazioni di notifica e possono scaricare i file dei permessi.
+--   * Solo l'admin attivo crea/modifica/elimina veicoli e permessi,
+--     carica/sostituisce/elimina i file e cambia le impostazioni.
+--   * Profili: l'admin vede tutti i profili (elenco in Impostazioni),
+--     il viewer vede SOLO il proprio profilo (gli serve per sapere
+--     nome/ruolo/stato; non vede email e ruoli degli altri).
+--   * Nessuno può declassarsi o disattivarsi da solo (trigger di
+--     protezione): può farlo solo un altro admin, così non si resta
+--     mai senza amministratore per un clic sbagliato.
+--   * Le regole sono applicate da Row Level Security + trigger, non
+--     solo dall'interfaccia.
+--   * Lo storico dei permessi sono le righe con status='archived':
+--     al rinnovo l'app crea un nuovo permesso attivo e archivia il
+--     precedente (mai cancellarlo, così resta la storia).
+-- ============================================================================
+
+create extension if not exists pgcrypto;
+
+-- ----------------------------------------------------------------------------
+-- Tabelle
+-- Nota sui "not null": è obbligatorio solo ciò che serve davvero
+-- (scadenza del permesso, veicolo di appartenenza, stati e flag).
+-- I campi descrittivi hanno default '' ma accettano anche null, così
+-- l'interfaccia può inviare campi vuoti in entrambi i modi.
+-- ----------------------------------------------------------------------------
+
+create table if not exists public.profiles (
+  id         uuid primary key references auth.users (id) on delete cascade,
+  email      text default '',
+  full_name  text default '',
+  role       text not null default 'viewer' check (role in ('admin', 'viewer')),
+  is_active  boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.vehicles (
+  id           uuid primary key default gen_random_uuid(),
+  type         text default '',
+  name         text default '',
+  brand        text default '',
+  model        text default '',
+  plate        text default '',
+  fleet_number text default '',
+  notes        text default '',
+  icon         text default '',
+  photo_path   text,
+  is_archived  boolean not null default false,
+  created_by   uuid references public.profiles (id) on delete set null,
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now()
+);
+
+create table if not exists public.permits (
+  id                uuid primary key default gen_random_uuid(),
+  vehicle_id        uuid not null references public.vehicles (id) on delete cascade,
+  name              text default '',
+  issuer            text default '',
+  permit_number     text default '',
+  issue_date        date,
+  expiry_date       date not null,
+  length_m          numeric,
+  width_m           numeric,
+  height_m          numeric,
+  weight_t          numeric,
+  axle_load_t       numeric,
+  other_derogations text default '',
+  notes             text default '',
+  file_path         text,
+  file_name         text,
+  status            text not null default 'active'
+                    check (status in ('active', 'archived')),
+  archived_at       timestamptz,
+  created_by        uuid references public.profiles (id) on delete set null,
+  created_at        timestamptz not null default now(),
+  updated_at        timestamptz not null default now()
+);
+
+-- Riga unica (id = 1) con le impostazioni delle notifiche di scadenza.
+create table if not exists public.notification_settings (
+  id                    integer primary key check (id = 1),
+  enabled               boolean not null default true,
+  warning_days          integer[] not null default '{30,14,7,3}',
+  recipients            text[] not null default '{}',
+  orange_threshold_days integer not null default 30
+                        check (orange_threshold_days >= 0),
+  updated_by            uuid references public.profiles (id) on delete set null,
+  updated_at            timestamptz not null default now()
+);
+
+-- Registro delle notifiche già inviate: è la garanzia anti-doppioni.
+-- La chiave unica (permit_id, warning_days, expiry_date) fa sì che per
+-- lo stesso permesso, la stessa soglia e la stessa scadenza parta al
+-- massimo UNA email, anche se il cron gira due volte o salta un giorno.
+-- Se il permesso viene rinnovato (nuova expiry_date), le soglie
+-- ripartono da zero per la nuova scadenza.
+create table if not exists public.notification_log (
+  id           uuid primary key default gen_random_uuid(),
+  permit_id    uuid not null references public.permits (id) on delete cascade,
+  warning_days integer not null,
+  expiry_date  date not null,
+  recipients   text[] not null default '{}',
+  sent_at      timestamptz not null default now(),
+  unique (permit_id, warning_days, expiry_date)
+);
+
+-- Colonne chiave aggiunte se mancano (per rieseguire lo script su un
+-- database creato da una versione precedente/incompleta dello schema).
+alter table public.profiles
+  add column if not exists email text default '',
+  add column if not exists full_name text default '',
+  add column if not exists role text not null default 'viewer',
+  add column if not exists is_active boolean not null default true,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+
+alter table public.vehicles
+  add column if not exists type text default '',
+  add column if not exists name text default '',
+  add column if not exists brand text default '',
+  add column if not exists model text default '',
+  add column if not exists plate text default '',
+  add column if not exists fleet_number text default '',
+  add column if not exists notes text default '',
+  add column if not exists icon text default '',
+  add column if not exists photo_path text,
+  add column if not exists is_archived boolean not null default false,
+  add column if not exists created_by uuid references public.profiles (id) on delete set null,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+
+alter table public.permits
+  add column if not exists vehicle_id uuid references public.vehicles (id) on delete cascade,
+  add column if not exists name text default '',
+  add column if not exists issuer text default '',
+  add column if not exists permit_number text default '',
+  add column if not exists issue_date date,
+  add column if not exists expiry_date date,
+  add column if not exists length_m numeric,
+  add column if not exists width_m numeric,
+  add column if not exists height_m numeric,
+  add column if not exists weight_t numeric,
+  add column if not exists axle_load_t numeric,
+  add column if not exists other_derogations text default '',
+  add column if not exists notes text default '',
+  add column if not exists file_path text,
+  add column if not exists file_name text,
+  add column if not exists status text not null default 'active',
+  add column if not exists archived_at timestamptz,
+  add column if not exists created_by uuid references public.profiles (id) on delete set null,
+  add column if not exists created_at timestamptz not null default now(),
+  add column if not exists updated_at timestamptz not null default now();
+
+alter table public.notification_settings
+  add column if not exists enabled boolean not null default true,
+  add column if not exists warning_days integer[] not null default '{30,14,7,3}',
+  add column if not exists recipients text[] not null default '{}',
+  add column if not exists orange_threshold_days integer not null default 30,
+  add column if not exists updated_by uuid references public.profiles (id) on delete set null,
+  add column if not exists updated_at timestamptz not null default now();
+
+alter table public.notification_log
+  add column if not exists permit_id uuid references public.permits (id) on delete cascade,
+  add column if not exists warning_days integer,
+  add column if not exists expiry_date date,
+  add column if not exists recipients text[] not null default '{}',
+  add column if not exists sent_at timestamptz not null default now();
+
+-- Indici per le ricerche dell'interfaccia e della funzione di notifica.
+create index if not exists permits_expiry_status_idx
+  on public.permits (expiry_date, status);
+create index if not exists permits_status_expiry_idx
+  on public.permits (status, expiry_date);
+create index if not exists permits_vehicle_idx
+  on public.permits (vehicle_id, status);
+create index if not exists vehicles_plate_idx
+  on public.vehicles (plate);
+create index if not exists vehicles_fleet_number_idx
+  on public.vehicles (fleet_number);
+create index if not exists vehicles_archived_idx
+  on public.vehicles (is_archived);
+create index if not exists notification_log_permit_idx
+  on public.notification_log (permit_id);
+-- Stessa chiave unica della tabella, come indice: garantisce la
+-- protezione anti-doppioni anche se la tabella esisteva già senza
+-- il vincolo unique (la Edge Function usa questa chiave per l'upsert).
+create unique index if not exists notification_log_unique_idx
+  on public.notification_log (permit_id, warning_days, expiry_date);
+
+-- Impostazioni di notifica di partenza (preavvisi 30/14/7/3 giorni,
+-- nessun destinatario finché l'admin non li inserisce nell'app).
+insert into public.notification_settings (id) values (1)
+on conflict (id) do nothing;
+
+-- ----------------------------------------------------------------------------
+-- Funzioni helper (security definer: leggono profiles senza ricorsione RLS)
+-- ----------------------------------------------------------------------------
+
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid() and role = 'admin' and is_active
+  );
+$$;
+
+create or replace function public.is_active_user()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid() and is_active
+  );
+$$;
+
+revoke all on function public.is_admin() from public, anon;
+revoke all on function public.is_active_user() from public, anon;
+grant execute on function public.is_admin() to authenticated;
+grant execute on function public.is_active_user() to authenticated;
+
+-- ----------------------------------------------------------------------------
+-- Trigger: updated_at automatico
+-- ----------------------------------------------------------------------------
+
+create or replace function public.set_updated_at()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['profiles','vehicles','permits','notification_settings']
+  loop
+    execute format('drop trigger if exists trg_%s_updated_at on public.%I', t, t);
+    execute format(
+      'create trigger trg_%s_updated_at before update on public.%I
+       for each row execute function public.set_updated_at()', t, t);
+  end loop;
+end $$;
+
+-- ----------------------------------------------------------------------------
+-- Trigger: crea automaticamente il profilo quando nasce un utente Auth
+-- (invito dall'app o creazione manuale in Authentication > Users).
+-- Il ruolo è SEMPRE 'viewer': se l'invito prevede 'admin', è la Edge
+-- Function invite-user a impostarlo subito dopo con la service role.
+-- Il primo admin si promuove a mano via SQL (vedi fondo file / README),
+-- così nessuno può auto-promuoversi.
+-- In caso di conflitto aggiorna SOLO l'email: ruolo, nome e stato
+-- attivo già impostati non vengono mai sovrascritti dal trigger.
+-- ----------------------------------------------------------------------------
+
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  insert into public.profiles (id, email, full_name, role)
+  values (
+    new.id,
+    coalesce(new.email, ''),
+    coalesce(
+      nullif(new.raw_user_meta_data ->> 'full_name', ''),
+      split_part(coalesce(new.email, 'Utente'), '@', 1)
+    ),
+    'viewer'
+  )
+  on conflict (id) do update set email = excluded.email;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+-- Profili mancanti per utenti Auth già esistenti (es. creati prima di
+-- questo SQL). Chi ha già un profilo non viene toccato.
+insert into public.profiles (id, email, full_name, role)
+select u.id,
+       coalesce(u.email, ''),
+       coalesce(nullif(u.raw_user_meta_data ->> 'full_name', ''),
+                split_part(coalesce(u.email, 'Utente'), '@', 1)),
+       'viewer'
+from auth.users u
+on conflict (id) do nothing;
+
+-- ----------------------------------------------------------------------------
+-- Trigger di protezione sui profili.
+-- Un admin non può declassare o disattivare SE STESSO (deve farlo un
+-- altro admin): evita di restare senza amministratore per errore.
+-- auth.uid() è null quando si lavora da SQL Editor o con la service
+-- role (Edge Functions): in quei casi la modifica è consentita, è così
+-- che si promuove il primo admin.
+-- ----------------------------------------------------------------------------
+
+create or replace function public.guard_profile_self_change()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is not null and auth.uid() = old.id then
+    if new.role is distinct from old.role then
+      raise exception 'Non puoi cambiare il tuo stesso ruolo: chiedi a un altro amministratore.';
+    end if;
+    if new.is_active is distinct from old.is_active then
+      raise exception 'Non puoi disattivare il tuo stesso profilo: chiedi a un altro amministratore.';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_profiles_guard_self on public.profiles;
+create trigger trg_profiles_guard_self
+  before update on public.profiles
+  for each row execute function public.guard_profile_self_change();
+
+-- ----------------------------------------------------------------------------
+-- Trigger: created_by automatico su veicoli e permessi.
+-- Se la riga nasce da un utente loggato, l'autore è lui (qualunque
+-- valore arrivi dal client viene ignorato). Con service role / SQL
+-- Editor (auth.uid() null) resta il valore eventualmente fornito.
+-- ----------------------------------------------------------------------------
+
+create or replace function public.set_created_by()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is not null then
+    new.created_by := auth.uid();
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_vehicles_created_by on public.vehicles;
+create trigger trg_vehicles_created_by
+  before insert on public.vehicles
+  for each row execute function public.set_created_by();
+
+drop trigger if exists trg_permits_created_by on public.permits;
+create trigger trg_permits_created_by
+  before insert on public.permits
+  for each row execute function public.set_created_by();
+
+-- ----------------------------------------------------------------------------
+-- Trigger: coerenza archived_at sui permessi.
+-- Archiviando senza data, la data di archiviazione è "adesso";
+-- riattivando un permesso, la data di archiviazione viene azzerata.
+-- ----------------------------------------------------------------------------
+
+create or replace function public.guard_permit_archived_at()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  if new.status = 'archived' and new.archived_at is null then
+    new.archived_at := now();
+  elsif new.status = 'active' then
+    new.archived_at := null;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_permits_archived_at on public.permits;
+create trigger trg_permits_archived_at
+  before insert or update on public.permits
+  for each row execute function public.guard_permit_archived_at();
+
+-- ----------------------------------------------------------------------------
+-- Row Level Security
+-- ----------------------------------------------------------------------------
+
+alter table public.profiles              enable row level security;
+alter table public.vehicles              enable row level security;
+alter table public.permits               enable row level security;
+alter table public.notification_settings enable row level security;
+alter table public.notification_log      enable row level security;
+
+-- Privilegi di base: niente per anon/public. Ad authenticated solo le
+-- operazioni previste dalle policy (la RLS decide poi riga per riga).
+-- profiles: niente insert/delete da client (il profilo nasce dal
+-- trigger su auth.users; per togliere l'accesso si disattiva il
+-- profilo, is_active = false).
+-- notification_settings: niente insert/delete (riga unica id=1).
+-- notification_log: lo scrive la Edge Function con la service role;
+-- l'admin può leggerlo (ed eventualmente registrarlo) dall'app.
+revoke all on public.profiles, public.vehicles, public.permits,
+              public.notification_settings, public.notification_log
+  from anon, public;
+grant select, update on public.profiles to authenticated;
+grant select, insert, update, delete on public.vehicles to authenticated;
+grant select, insert, update, delete on public.permits to authenticated;
+grant select, update on public.notification_settings to authenticated;
+grant select, insert on public.notification_log to authenticated;
+
+-- profiles: l'admin vede tutti i profili; ogni utente vede il proprio
+-- (anche se disattivato, così l'app può mostrargli "account disattivato").
+-- Modifica solo admin (con il trigger anti auto-declassamento sopra).
+drop policy if exists profiles_select on public.profiles;
+create policy profiles_select on public.profiles
+  for select to authenticated
+  using (id = auth.uid() or public.is_admin());
+
+drop policy if exists profiles_update_admin on public.profiles;
+create policy profiles_update_admin on public.profiles
+  for update to authenticated
+  using (public.is_admin())
+  with check (public.is_admin());
+
+-- vehicles: lettura per gli utenti attivi, scrittura solo admin attivo.
+drop policy if exists vehicles_select on public.vehicles;
+create policy vehicles_select on public.vehicles
+  for select to authenticated
+  using (public.is_active_user());
+
+drop policy if exists vehicles_insert_admin on public.vehicles;
+create policy vehicles_insert_admin on public.vehicles
+  for insert to authenticated
+  with check (public.is_admin());
+
+drop policy if exists vehicles_update_admin on public.vehicles;
+create policy vehicles_update_admin on public.vehicles
+  for update to authenticated
+  using (public.is_admin())
+  with check (public.is_admin());
+
+drop policy if exists vehicles_delete_admin on public.vehicles;
+create policy vehicles_delete_admin on public.vehicles
+  for delete to authenticated
+  using (public.is_admin());
+
+-- permits: lettura per gli utenti attivi (storico incluso),
+-- scrittura solo admin attivo.
+drop policy if exists permits_select on public.permits;
+create policy permits_select on public.permits
+  for select to authenticated
+  using (public.is_active_user());
+
+drop policy if exists permits_insert_admin on public.permits;
+create policy permits_insert_admin on public.permits
+  for insert to authenticated
+  with check (public.is_admin());
+
+drop policy if exists permits_update_admin on public.permits;
+create policy permits_update_admin on public.permits
+  for update to authenticated
+  using (public.is_admin())
+  with check (public.is_admin());
+
+drop policy if exists permits_delete_admin on public.permits;
+create policy permits_delete_admin on public.permits
+  for delete to authenticated
+  using (public.is_admin());
+
+-- notification_settings: lettura per gli utenti attivi (la soglia
+-- "arancione" serve anche ai viewer per colorare le scadenze),
+-- modifica solo admin.
+drop policy if exists notification_settings_select on public.notification_settings;
+create policy notification_settings_select on public.notification_settings
+  for select to authenticated
+  using (public.is_active_user());
+
+drop policy if exists notification_settings_update_admin on public.notification_settings;
+create policy notification_settings_update_admin on public.notification_settings
+  for update to authenticated
+  using (public.is_admin())
+  with check (public.is_admin());
+
+-- notification_log: solo admin (lettura e inserimento). La Edge
+-- Function notify-expiries usa la service role e bypassa la RLS.
+drop policy if exists notification_log_select_admin on public.notification_log;
+create policy notification_log_select_admin on public.notification_log
+  for select to authenticated
+  using (public.is_admin());
+
+drop policy if exists notification_log_insert_admin on public.notification_log;
+create policy notification_log_insert_admin on public.notification_log
+  for insert to authenticated
+  with check (public.is_admin());
+
+-- ----------------------------------------------------------------------------
+-- Storage: bucket PRIVATO "permit-files" per i file dei permessi e le
+-- foto dei veicoli. Path usati dall'interfaccia:
+--   vehicles/<vehicle_id>/photo-...        (foto del veicolo)
+--   vehicles/<vehicle_id>/permits/...      (file del permesso, PDF/foto)
+-- Limiti: max 20 MB per file, solo PDF e immagini.
+-- Il bucket non è pubblico: i file si leggono solo da loggati, tramite
+-- download o URL firmati a tempo (signed URL) generati dall'app.
+-- ----------------------------------------------------------------------------
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'permit-files',
+  'permit-files',
+  false,
+  20971520, -- 20 MB
+  array[
+    'application/pdf',
+    'image/jpeg',
+    'image/png',
+    'image/webp',
+    'image/heic',
+    'image/heif'
+  ]
+)
+on conflict (id) do nothing;
+
+-- Lettura file: utenti attivi (admin o viewer).
+drop policy if exists permit_files_select on storage.objects;
+create policy permit_files_select on storage.objects
+  for select to authenticated
+  using (bucket_id = 'permit-files' and public.is_active_user());
+
+-- Caricamento file: solo admin attivo.
+drop policy if exists permit_files_insert_admin on storage.objects;
+create policy permit_files_insert_admin on storage.objects
+  for insert to authenticated
+  with check (bucket_id = 'permit-files' and public.is_admin());
+
+-- Sostituzione file (upsert): solo admin attivo.
+drop policy if exists permit_files_update_admin on storage.objects;
+create policy permit_files_update_admin on storage.objects
+  for update to authenticated
+  using (bucket_id = 'permit-files' and public.is_admin())
+  with check (bucket_id = 'permit-files' and public.is_admin());
+
+-- Eliminazione file: solo admin attivo.
+drop policy if exists permit_files_delete_admin on storage.objects;
+create policy permit_files_delete_admin on storage.objects
+  for delete to authenticated
+  using (bucket_id = 'permit-files' and public.is_admin());
+
+-- ============================================================================
+-- PASSI MANUALI SUCCESSIVI (NON eseguire ora: sono commentati apposta)
+-- ============================================================================
+--
+-- 1) PROMUOVI IL PRIMO ADMIN
+--    Dopo aver creato il tuo utente in Authentication > Users > Add user
+--    (vedi README, passo 6), esegui in SQL Editor questa riga con la
+--    TUA email e il tuo nome (togli i due trattini iniziali):
+--
+-- update public.profiles
+-- set role = 'admin', full_name = 'Sacha Vismara', is_active = true
+-- where email = 'tua-email@esempio.it';
+--
+--    Controllo (deve uscire 1 riga con role = 'admin'):
+--
+-- select email, full_name, role, is_active from public.profiles;
+--
+-- ----------------------------------------------------------------------------
+--
+-- 2) CRON GIORNALIERO PER LE EMAIL DI SCADENZA (dopo aver pubblicato la
+--    Edge Function notify-expiries e impostato il secret CRON_SECRET,
+--    vedi README, passi 7-8).
+--    Usa pg_cron + pg_net dentro Supabase: ogni mattina chiama la
+--    funzione, che si autentica con l'header x-cron-secret (la chiave
+--    service_role NON va messa qui).
+--    Orario: '0 6 * * *' è in UTC = 07:00 in inverno e 08:00 in
+--    estate a Zurigo (pg_cron non segue l'ora legale).
+--    Sostituisci <PROJECT_REF> con il riferimento del progetto (la
+--    parte prima di .supabase.co nel Project URL) e
+--    <IL_TUO_CRON_SECRET> con la stessa frase segreta impostata nei
+--    Secrets della Edge Function. Poi togli i trattini ed esegui UNA
+--    volta in SQL Editor:
+--
+-- create extension if not exists pg_cron;
+-- create extension if not exists pg_net;
+--
+-- select cron.schedule(
+--   'notify-expiries-daily',
+--   '0 6 * * *',
+--   $$
+--   select net.http_post(
+--     url := 'https://<PROJECT_REF>.supabase.co/functions/v1/notify-expiries',
+--     headers := jsonb_build_object(
+--       'Content-Type', 'application/json',
+--       'x-cron-secret', '<IL_TUO_CRON_SECRET>'
+--     ),
+--     body := '{}'::jsonb
+--   );
+--   $$
+-- );
+--
+--    Controlli utili:
+--      select jobid, jobname, schedule, active from cron.job;
+--      select * from cron.job_run_details order by start_time desc limit 10;
+--    Per rimuovere il cron:
+--      select cron.unschedule('notify-expiries-daily');
+--    Nota: rieseguire cron.schedule con lo stesso nome aggiorna il job
+--    esistente (utile se cambi orario o secret).
+-- ============================================================================

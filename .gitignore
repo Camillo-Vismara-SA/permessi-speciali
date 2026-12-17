@@ -1,0 +1,18 @@
+# Sistema operativo / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Segreti: NON committare mai chiavi private o file .env
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+service_role*
+supabase/.temp/
+
+# Nota: config.js contiene solo URL progetto + chiave publishable/anon
+# pubblica, quindi va committato (serve a GitHub Pages per funzionare).
+# La chiave secret/service_role non deve mai finire in questo repository.

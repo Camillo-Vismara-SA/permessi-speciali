@@ -1,0 +1,376 @@
+# Permessi speciali eccezionali — Camillo Vismara SA
+
+Portale per tenere sotto controllo i **permessi speciali eccezionali**
+dei veicoli (autogru, autocarri, rimorchi, semirimorchi, sollevatori…):
+per ogni veicolo registri i permessi con deroghe (lunghezza, larghezza,
+peso…), data di scadenza e file del permesso (PDF o foto). Il portale
+mostra le scadenze in verde / arancione / rosso e manda **email di
+preavviso** (ad esempio 30, 14, 7 e 3 giorni prima) agli indirizzi che
+scegli tu.
+
+Accesso **solo su invito**, con due ruoli:
+
+- **Amministratore** — modifica tutto: veicoli, permessi, file,
+  impostazioni, inviti.
+- **Sola visualizzazione** — vede veicoli, permessi e scadenze e può
+  aprire i file, ma non può modificare niente.
+
+> ⚠️ **Mai condividere la password dell'amministratore.** Ogni persona
+> viene invitata con la propria email e sceglie la propria password.
+
+---
+
+## Architettura (in parole semplici)
+
+| Pezzo | Servizio | Costo per partire |
+|---|---|---|
+| Interfaccia (HTML/CSS/JS statici, nessun build) | **GitHub Pages** | Gratis |
+| Login, database, file dei permessi e permessi di accesso (RLS) | **Supabase** (nuovo progetto) | Piano gratuito |
+| Email di preavviso scadenze | **Resend** (account già esistente) | Piano gratuito |
+
+Indirizzo del portale una volta online:
+
+**https://camillo-vismara-sa.github.io/permessi-speciali/**
+
+### Perché un progetto Supabase separato dalla piattaforma ferie?
+
+Perché sono due cose diverse e devono restare separate:
+
+- **Ruoli diversi:** qui *amministratore / sola visualizzazione*, nella
+  piattaforma ferie *approvatore / dipendente*. Chi guarda i permessi
+  non deve vedere le ferie del personale, e viceversa.
+- **Dati e file separati:** qui ci sono anche i file PDF dei permessi
+  (bucket privato `permit-files`), là no.
+- **Guasti separati:** se un domani cambi o chiudi uno dei due, l'altro
+  continua a funzionare.
+
+Quindi: nuovo repository GitHub `permessi-speciali` **e** nuovo progetto
+Supabase `permessi-speciali`. Non riutilizzare quelli delle ferie.
+
+### Struttura del progetto
+
+```
+index.html            Pagina principale
+styles.css            Stili
+app.js                Logica dell'applicazione
+config.js             URL Supabase + chiave publishable (passo 4)
+supabase/schema.sql   Database completo: tabelle, trigger, RLS,
+                      bucket file, seed impostazioni
+supabase/functions/invite-user/index.ts
+                      Edge Function per invitare utenti dall'app (passo 7)
+supabase/functions/notify-expiries/index.ts
+                      Edge Function per le email di scadenza (passo 7)
+README.md             Questa guida
+```
+
+La sicurezza vera è nel database (Row Level Security): anche se
+qualcuno provasse a forzare l'interfaccia, un utente in sola
+visualizzazione non può scrivere niente. Nel frontend va solo la
+chiave **publishable** (pubblica per design): la chiave
+**secret / service_role** non va mai messa nel codice pubblicato.
+
+---
+
+## Passo 1 — Crea il repository GitHub e pubblica il sito
+
+1. Vai su GitHub, apri l'organizzazione **Camillo-Vismara-SA** e clicca
+   **New repository**.
+2. **Repository name:** `permessi-speciali`. Lascialo **Public** (come
+   la piattaforma ferie: nel codice non ci sono segreti) e clicca
+   **Create repository**.
+3. Carica tutti i file di questa cartella, mantenendo le cartelle
+   (`supabase/schema.sql`, `supabase/functions/...`):
+   **Add file → Upload files**, trascina i file e le cartelle, poi
+   **Commit changes**.
+4. Vai in **Settings → Pages**.
+5. Sotto **Build and deployment**, in **Source** scegli
+   **Deploy from a branch**.
+6. In **Branch** scegli `main` e cartella `/ (root)`, poi **Save**.
+7. Aspetta un minuto e apri
+   https://camillo-vismara-sa.github.io/permessi-speciali/ :
+   deve comparire la pagina di accesso (il login funzionerà dopo i
+   passi 2–6).
+
+## Passo 2 — Crea il nuovo progetto Supabase
+
+1. Vai su [supabase.com](https://supabase.com), accedi e clicca
+   **New project**.
+2. **Name:** `permessi-speciali`.
+3. **Database password:** generane una robusta e **salvala nel tuo
+   gestore di password**. Non mandarla in chat e non scriverla in
+   questo file: serve solo per amministrare il database.
+4. **Region:** **Central EU (Frankfurt)** — la più vicina, come per le
+   ferie.
+5. Se compaiono le opzioni **Data API** / esposizione delle tabelle
+   (come nel progetto ferie), lascia la Data API attiva e lo schema
+   `public` esposto: le protezioni le attiva `schema.sql` al passo 3
+   (RLS su tutte le tabelle). Non serve altro.
+6. Clicca **Create new project** e aspetta che sia pronto (un paio di
+   minuti).
+
+## Passo 3 — Crea il database (schema.sql)
+
+1. Nel menu di sinistra apri **SQL Editor → New query**.
+2. Apri il file [`supabase/schema.sql`](supabase/schema.sql) di questo
+   progetto, copia **tutto** il contenuto e incollalo nell'editor.
+3. Clicca **Run**. Deve comparire “Success. No rows returned”.
+   Lo script crea tabelle (`profiles`, `vehicles`, `permits`,
+   `notification_settings`, `notification_log`), trigger, policy di
+   sicurezza (RLS), il bucket privato `permit-files` per i file
+   (max 20 MB, solo PDF e immagini) e le impostazioni di notifica di
+   partenza (preavvisi 30/14/7/3 giorni, nessun destinatario).
+4. Lo script è **rieseguibile** senza cancellare i dati: se un domani
+   lo aggiorniamo, puoi incollarlo e rieseguirlo.
+
+## Passo 4 — Collega il frontend a Supabase (config.js)
+
+1. In Supabase clicca il pulsante **Connect** in alto (oppure vai in
+   **Project Settings → API Keys**).
+2. Copia **Project URL** (tipo `https://abcdefgh.supabase.co`) e la
+   chiave **publishable** (inizia con `sb_publishable_...`; nelle
+   schermate vecchie si chiama chiave `anon` `public`).
+3. Apri [`config.js`](config.js) e sostituisci i valori:
+
+   ```js
+   window.APP_CONFIG = {
+     SUPABASE_URL: "https://abcdefgh.supabase.co",
+     SUPABASE_ANON_KEY: "sb_publishable_...",
+   };
+   ```
+
+4. Salva e ricarica il file su GitHub (stesso procedimento del
+   passo 1: **Add file → Upload files** → **Commit changes**).
+
+> ⚠️ In `config.js` va **solo** la chiave publishable. La chiave
+> **secret / service_role** bypassa tutta la sicurezza: non metterla
+> mai in questo file, su GitHub o in chat.
+
+## Passo 5 — Configura gli URL di accesso e chiudi la registrazione
+
+1. In Supabase vai in **Authentication → URL Configuration**.
+2. **Site URL:** `https://camillo-vismara-sa.github.io/permessi-speciali/`
+3. In **Redirect URLs** clicca **Add URL** e aggiungi lo stesso
+   indirizzo: `https://camillo-vismara-sa.github.io/permessi-speciali/`
+   poi **Save**. (Serve perché i link degli inviti riportino al
+   portale giusto.)
+4. Vai in **Authentication → Providers → Email**: lascia il provider
+   **Email** attivo, ma **disattiva** “Allow new users to sign up”.
+   Così nessuno può registrarsi da solo: gli account li crei/inviti
+   solo tu. Gli inviti dall'app continuano a funzionare.
+
+## Passo 6 — Crea il tuo utente e promuoviti amministratore
+
+1. Vai in **Authentication → Users → Add user → Create new user**.
+2. Inserisci la **tua email** e una password robusta (diversa da
+   quella delle ferie, salvata nel gestore di password), spunta
+   **Auto Confirm User** e crea l'utente.
+   In automatico viene creato anche il tuo profilo, per ora in sola
+   visualizzazione.
+3. Torna in **SQL Editor → New query** ed esegui questa riga con la
+   tua email (è la stessa che trovi in fondo a `schema.sql`):
+
+   ```sql
+   update public.profiles
+   set role = 'admin', full_name = 'Sacha Vismara', is_active = true
+   where email = 'tua-email@esempio.it';
+   ```
+
+4. Controllo: esegui `select email, full_name, role, is_active from public.profiles;`
+   Deve uscire la tua riga con `role = admin`.
+5. Apri il portale e accedi con email e password: sei amministratore.
+
+## Passo 7 — Pubblica le Edge Functions e imposta i segreti
+
+Servono due piccole funzioni che girano sui server Supabase:
+
+- **`invite-user`** — invia gli inviti dall'app (richiede la chiave
+  service_role, che non può stare nel frontend).
+- **`notify-expiries`** — ogni giorno controlla le scadenze e manda le
+  email di preavviso tramite Resend.
+
+### 7a. Segreti (una volta sola)
+
+Vai in **Edge Functions → Secrets** (o **Project Settings → Edge
+Functions → Secrets**) e aggiungi con **Add new secret**:
+
+| Nome | Valore |
+|---|---|
+| `RESEND_API_KEY` | Chiave API di Resend. Puoi riutilizzare l'account Resend già esistente (quello delle ferie): crea una **nuova chiave** dedicata a questo portale (consigliato) oppure usa la stessa. |
+| `CRON_SECRET` | Una frase lunga inventata da te (es. 4–5 parole a caso con numeri). Serve a proteggere la funzione delle scadenze: la stessa frase andrà nel cron al passo 8. Salvala nel gestore di password, non scriverla su GitHub. |
+| `NOTIFY_FROM_EMAIL` | *(facoltativo, più avanti)* Mittente delle email, es. `Permessi Speciali <permessi@vismara.ch>`. Impostalo **solo dopo** la verifica del dominio su Resend (vedi avvisi in fondo). Senza, il mittente è `Permessi Speciali <onboarding@resend.dev>`. |
+| `NOTIFY_REPLY_TO` | *(facoltativo)* Indirizzo a cui arrivano le risposte alle email di avviso. |
+
+Le variabili `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` le fornisce
+Supabase da solo: **non** vanno inserite a mano.
+
+### 7b. Funzione invite-user
+
+1. Vai in **Edge Functions → Deploy a new function** (editor nel
+   browser).
+2. **Function name:** `invite-user` (esattamente così).
+3. Cancella il codice di esempio, incolla tutto il contenuto di
+   [`supabase/functions/invite-user/index.ts`](supabase/functions/invite-user/index.ts)
+   e clicca **Deploy**.
+4. Lascia **Verify JWT** **ATTIVO** (è l'impostazione predefinita):
+   questa funzione deve essere chiamata solo da un utente loggato, e
+   dentro controlla anche che sia amministratore.
+
+### 7c. Funzione notify-expiries
+
+1. **Edge Functions → Deploy a new function**, nome: `notify-expiries`.
+2. Incolla tutto
+   [`supabase/functions/notify-expiries/index.ts`](supabase/functions/notify-expiries/index.ts)
+   e clicca **Deploy**.
+3. Apri le impostazioni della funzione appena creata e **DISATTIVA
+   Verify JWT**: il cron giornaliero non ha un utente loggato, la
+   funzione si protegge da sola con l'header `x-cron-secret`
+   (confrontato con `CRON_SECRET`; se il segreto manca, rifiuta tutto).
+
+## Passo 8 — Attiva il controllo giornaliero delle scadenze (cron)
+
+Opzione consigliata: **pg_cron + pg_net dentro Supabase**, niente
+servizi esterni. Il SQL pronto è in fondo a
+[`supabase/schema.sql`](supabase/schema.sql) (sezione commentata “2)
+CRON GIORNALIERO”):
+
+1. Copia quel blocco in **SQL Editor → New query** e togli i trattini
+   `--` all'inizio delle righe.
+2. Sostituisci `<PROJECT_REF>` con il riferimento del progetto: è la
+   parte prima di `.supabase.co` nel Project URL del passo 4
+   (es. se l'URL è `https://abcdefgh.supabase.co`, il ref è
+   `abcdefgh`).
+3. Sostituisci `<IL_TUO_CRON_SECRET>` con la stessa frase impostata
+   come `CRON_SECRET` al passo 7a.
+4. Clicca **Run**. Controllo: esegui
+   `select jobid, jobname, schedule, active from cron.job;`
+   deve uscire il job `notify-expiries-daily` attivo.
+
+Orario: `0 6 * * *` è in **UTC**, cioè **07:00 in inverno e 08:00 in
+estate** a Zurigo (pg_cron non segue l'ora legale). Va bene così: le
+email arrivano la mattina. Per cambiare orario, riesegui lo stesso SQL
+con un'ora diversa: il job con lo stesso nome viene aggiornato.
+
+> Alternativa: uno scheduler esterno (servizio di cron online) che ogni
+> mattina fa una POST a
+> `https://<PROJECT_REF>.supabase.co/functions/v1/notify-expiries`
+> con header `x-cron-secret: <CRON_SECRET>` e body `{}`. Funziona
+> uguale, ma è un servizio in più da mantenere: pg_cron è più semplice.
+
+### Come evita le email doppie (in breve)
+
+Ogni invio viene registrato in `notification_log` con chiave unica
+(permesso + soglia + scadenza) **prima** di spedire: anche se il cron
+girasse due volte, parte una sola email per soglia. Se un giorno il
+cron salta, il giorno dopo l'avviso parte comunque (recupero). Se
+attivi le notifiche quando un permesso è già a 5 giorni dalla
+scadenza, non arrivano 3 email insieme (30/14/7): ne arriva **una
+sola**, quella più urgente, con i giorni reali rimanenti; la soglia
+successiva (3 giorni) arriva regolarmente. Se vuoi anche un avviso il
+giorno stesso della scadenza, aggiungi `0` ai preavvisi.
+Se più permessi scadono con la stessa soglia lo stesso giorno, arriva
+**una sola email di riepilogo**. I permessi già scaduti non vengono
+notificati: nel portale sono rossi.
+
+## Passo 9 — Impostazioni notifiche e inviti, dall'app
+
+Da ora in poi si fa tutto dal portale, senza SQL.
+
+1. Accedi come amministratore e apri **Impostazioni**.
+2. **Notifiche scadenze via email:** controlla che siano attive,
+   imposta **Preavvisi (giorni prima della scadenza)** (di partenza
+   30, 14, 7, 3), **Email destinatari** (puoi metterne più di uno,
+   uno per riga) e **Soglia arancione (giorni)** (entro quanti giorni
+   una scadenza è mostrata in arancione; di partenza 30).
+3. **Invita una persona:** sempre in Impostazioni, inserisci nome e
+   cognome, email e ruolo (**Amministratore** o **Sola
+   visualizzazione**) e clicca **Invia invito**. Ognuno riceve
+   un'email, clicca il link e sceglie la propria password. L'elenco
+   di chi ha accesso è nella sezione **Persone con accesso**.
+4. Per togliere l'accesso a qualcuno, **disattiva** il suo profilo
+   (non serve cancellarlo). Nota: non puoi declassare o disattivare
+   **te stesso** — deve farlo un altro amministratore, così non si
+   resta mai senza admin per un clic sbagliato.
+
+## Passo 10 — Test completo (fallo prima di invitare tutti)
+
+1. **Login admin:** accedi al portale con il tuo utente e verifica di
+   vedere le Impostazioni.
+2. **Veicolo + permesso con file:** crea un veicolo di prova (nome,
+   marca/modello, targa, n. flotta, icona o foto), aggiungi un
+   permesso con ente, numero, deroghe, scadenza e carica il file PDF.
+   Riapi il file dal portale per verificare che si scarichi.
+3. **Invito viewer:** invita un indirizzo di prova (o un collega) in
+   sola visualizzazione, accedi con quell'utente e verifica che veda
+   veicoli/permessi/file ma **non** possa modificare niente e non veda
+   le Impostazioni.
+4. **Email di prova:** con i destinatari impostati al passo 9, manda
+   l'email di prova (funzione `notify-expiries` con body
+   `{ "test": true }`, vedi sotto) e verifica che arrivi.
+5. **Permesso in scadenza:** crea un permesso di prova con scadenza
+   tra 3 giorni (o oggi): alla prossima esecuzione del cron deve
+   partire l'avviso. Per non aspettare domani, puoi lanciare subito la
+   funzione a mano (vedi sotto): la risposta JSON dice quanti permessi
+   ha controllato e quante email ha mandato. Rilanciandola subito,
+   **non** deve mandare doppioni.
+6. **Rinnovo con storico:** rinnova il permesso di prova (nuova
+   scadenza): il vecchio deve finire nello storico come archiviato e
+   il nuovo deve risultare attivo.
+7. Cancella veicolo e permesso di prova.
+
+Lanciare la funzione a mano (per il test, da terminale o chiedendo a
+Dino): POST a
+`https://<PROJECT_REF>.supabase.co/functions/v1/notify-expiries`
+con header `x-cron-secret: <CRON_SECRET>` e body `{}` (controllo
+normale) oppure `{ "test": true }` (solo email di prova, senza
+registrare niente nel log).
+
+---
+
+## Avvisi importanti
+
+- **Dominio email non ancora verificato:** finché `vismara.ch` non è
+  verificato su Resend (record DNS da chiedere all'IT/Alwicom, come
+  per le ferie), le email di avviso partono da
+  `onboarding@resend.dev` e Resend le consegna **solo all'indirizzo
+  con cui è registrato l'account Resend**. Quindi per ora metti come
+  destinatario quell'indirizzo; gli altri destinatari funzioneranno
+  dopo la verifica del dominio e l'impostazione di
+  `NOTIFY_FROM_EMAIL` (passo 7a). Gli **inviti** agli utenti invece
+  partono da Supabase Auth e arrivano normalmente.
+- **Mai condividere la password amministratore**, e mai mettere chiavi
+  secret (`service_role`, `RESEND_API_KEY`, `CRON_SECRET`) in
+  `config.js`, su GitHub o in chat. Stanno solo nei Secrets Supabase.
+- **Registrazione libera chiusa:** ricontrolla ogni tanto che “Allow
+  new users to sign up” (passo 5) resti disattivato.
+
+## Backup (note brevi)
+
+- Il codice è su GitHub: quello è già una copia di interfaccia,
+  schema e funzioni (ma **non** dei dati).
+- I dati stanno nel progetto Supabase: in **Database → Backups**
+  trovi i backup automatici secondo il piano attivo; verifica cosa
+  copre il piano gratuito e valuta un piano a pagamento se i permessi
+  diventano critici.
+- Export manuale di emergenza: in **Table Editor** puoi esportare
+  `vehicles` e `permits` in CSV; i file caricati stanno in
+  **Storage → permit-files** e si possono scaricare da lì.
+- Consiglio pratico: ogni tanto (es. a fine anno) scarica CSV di
+  veicoli/permessi e una copia dei file dei permessi attivi, e
+  conservali con gli altri documenti aziendali.
+
+## Se qualcosa non va
+
+- **L'invito non arriva:** controlla spam; verifica Site URL e
+  Redirect URLs (passo 5); in Supabase **Authentication → Users**
+  vedi se l'utente è stato creato.
+- **Il viewer può modificare (non deve):** non dovrebbe succedere, le
+  regole sono nel database. Controlla il suo ruolo in Impostazioni e
+  segnalalo subito.
+- **Le email di scadenza non arrivano:** controlla destinatari e
+  interruttore in Impostazioni (passo 9), l'avviso sul dominio qui
+  sopra, e i log in **Edge Functions → notify-expiries → Logs**;
+  l'esecuzione del cron si vede con
+  `select * from cron.job_run_details order by start_time desc limit 10;`
+- **Errore in SQL Editor rieseguendo schema.sql:** lo script è fatto
+  per essere rieseguito; se compare un errore, copia il messaggio
+  esatto (senza password) e chiedi aiuto prima di modificare a mano.

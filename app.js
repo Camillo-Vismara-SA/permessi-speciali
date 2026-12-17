@@ -1,0 +1,2156 @@
+"use strict";
+
+/* ============================================================================
+   Permessi speciali eccezionali — Camillo Vismara SA
+   Frontend statico (GitHub Pages) + Supabase (Auth, database, Storage).
+   La sicurezza vera è nel database (RLS): qui la UI nasconde solo ciò che
+   il ruolo "viewer" (solo visualizzazione) non può fare comunque.
+   Solo l'amministratore aggiunge/modifica veicoli, permessi e accessi.
+   ============================================================================ */
+
+const COMPANY_NAME = "Camillo Vismara SA";
+const APP_SUBTITLE = "Permessi speciali eccezionali";
+const COPYRIGHT_TEXT = `© ${new Date().getFullYear()} Camillo Vismara SA — Sacha Vismara · Tutti i diritti riservati`;
+function copyrightFooter() {
+  return `<footer class="app-footer">${COPYRIGHT_TEXT}</footer>`;
+}
+// Logo aziendale fornito da Sacha (PNG ottimizzato, incorporato come data URI:
+// la pubblicazione via snapshot GitHub accetta solo file di testo).
+const LOGO_DATA_URI = "data:image/png;base64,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";
+const LOGO_SYMBOL_DATA_URI = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMgAAAB7CAMAAAAG2D93AAAAwFBMVEX///////7+/////v7+/v/+/v7//v3+/f39/v79/f79/f38/f39/fz8/Pz49/fr6efv1b3Ozs7/sFv/rlj/rVjHvLH/qlf/p1X/plX9p1b9pVXZp3n9o1D6o1TomE+8h1h+fHyQYjp5VDRkVktURj5OOSpBOjYxKScoJCUnIiElISIkISImICAlICAlIB8kICEkHyAjHx8iHyAjHh8iHh8iHh4hHh8fHB0cGRoYGB0XFhoXFRgWERISFRsSDxENCguZxVzYAAALUElEQVR42u1caXOjSBLFrcXeYQ2YW8Li0AmircGMGA6B0P//V1OFrkKHVVXgVu/GvugP7QhKUpGVme9lJjDM//FMghcewTM5XsEyjmPZ//ab9uPwn39xYEddbueJeX0jwbuL4I0c766mSaIofMPB6slDAjhVeUTlDElhL7ZVmcXefDoBN0JkOrEJy9UHnRPNAT7UWeoHO/j5WB4YhoG/2JRHGz8IozjNirLcZiLDdbCH019vQ1XHg2ooo80y3mGVLmzd7PcNvNWqbhqWl0VwaRSGP/3SZfh2u9hvQpA0Ddh3MpnMppiYjRTbS6P9Tj42I8U0VQdz+diST3chjtJAZLk2u4CLeUlzp/OgKKsKnPkiX+d42Cxsebz52P+Wz3xm9k1lvMFYuc6rsWLN8s/DRoLKbXGwOGgLUXPnSVUVWRLuDvsSG4vNSHbSVXzciaMath/jLI3APXDWR4PEcSJRb4QDCwXN9cqqiAPgc1FMCmCDweB0W5frsY44zVdYbsbKADVIOWnj6aI7L4rY9w+B5wRMk3ykDnLQl/lMH8zSBca6ZQIMctpHHGXUBmEFbVJutyX0i0ts8JBvx/LJ3ZdrcNI2a5x11VjVp/nRdj/pDcIykvsFRtiwgHcv94HHs1UHc1nTIGGh0cTeXeb7kqnIhqLiwdKdvUU+wLm3dKx1imyo45Orh8WUo0jqOFt/G8oKHmTd2DvtKrXBL8RapFu6nZ5cPygpDMLeOVTEZ8veu3sIXN3CXOMMjgeyNshcIGbyYONusq3uYoOLnbuvYESFro63ZiTbi2R1SobkBuEZcVIll+H2HIsPTCxiD2b3Ze3q8jjHWLhIZwOEEMRhRm4QnpG80ge5rzOsPmDMBe4OXB2YJvnEW2H76QplJzxpzNWyYpWlXSLZ1Nl9uapzY4yxIPeadDHzREKDcJwWevjwMa9bwB0sAFsxZ0uc6+MRkkSpDMKwQFSK2LBxAWKpl6xHioV5PRRUHyf+7ovsC2EaJGMB70PdwEIfZnfPHpgGJg6Cioq/k2dOQcWFrjogq2OSAcNCGfJfSUgmqHjGnbiEGONi1NdnjuxMca6dOmobQcUzGlLvwMQaG47iWPpsk9+/cpOdCapUYnmifWRRQApsobgeK33VST8wLs1bCSqOEf00CCnwiYNl4llAq68Xd6/8M/qE/D1E+LtEEHtZVpxvs4IGeEWIFNAs+2ONc+FYhdkTMQhJLuQYbT6lwwwTY9nBu7ApqIj5O23l61XGzCVmHzOJ9NVpQ1CRVK5hJuTp8J+3odkl+mZTUFVay+oiPmQdVyriwDAbgoqIv3NYgrADpYilJhU7ojUIx0+3ZUWNTXdYbzxIyk50kcggIBWWftACy86wyB2gcCkFFcvy84wqFR4QdaUnl9nsUlC9EBiEMhWSJkW8rEktqFhG0qR20JyuYF0IKu47ZciVYp2idgIgqFooXJZrB/4PsaOkaJ21HCQiQcW1xuu/34eDLjZiWDNE4ZYkggrIQlq2iGI+6wK2PEIEFVFDhGWEeZV1gLz1J6StOlQg9hZh3B5//936I5IPyN+XlA0RcLIKvxMs2iKrBdXxroZkgophxI7wZreFpbQSVF2Blw29HYCgymkFFfh+GnCw+y5o7iloTV0NCiyLHiZs0K1+taDiGcGdl1VZlAX4V20nmgA1b1/tSlCR8XcYfGmUlAaUGAjawY4y+5mnQe0OeIo+GlMDCKoEFVRE7IRjRGJBVW49kdGSItjHl6CYiwzPMU9PgqyOqpxKUOWb2ZmgImuIwOoiaZgNAgmsSoOjqAb7qu/dMzCJ5cV0sRcKqmVCaxCYRUilSLZ1GdHLgsu09cQIA8D5UgodkgGDoC3DKCXsUEEpQgyBcasAJXaHW1ebhFKH2GrLliHVnE0YH74ySuKT9Ok9CQODKmKpitHg7wn5hBl5DhHYhkFQYgdNQpVLTGvQtmVIM2ozPdFMkLZ6PLIRsd/vU+R0o6FwYUOEdBCIJ+dUsP0Q3Rhq6zHvQ4OGZQ0sL2sxYQbSSExWr/GB0aUiQsM9KvmBSYYqiD4rEnzCeQjUQz6JGiL7UinhZEAMgi8iYGBltlG7eGbkoU04ThBvRrLVbuQPbMT3yJCCjZToRvizjUCTrIg+0veaLUOqCTNyHxHA0QpRatesJvWe5KFF6iIGqnApJ8woIJ2iC6ygNY8BjMDEMUtFW4aUgoolBiPMsxD51rPO8dOLTFwZ0lGFCyfMaIQFORoM5SJ1QZMYfaIOlepknw/pUDWcxDvXP0+EAssw0ZZhRDFhRqureH5aBLdv4DOhwLKVpsKlYScsw8+3pEMbWw1kn+NsOSTcTXc/CCysuY69oGozYbZPJJMqJawHlkAQutsgQtPXReCyvBwvG0JBFSUd8HeRohsi8qy7DQNEkTB8D00lgmzYuDqkqXAJGyKtCTDLuEUR7K0SVBORYZCJtZcfwEtwx7h06pbheUOXvInAwp1o07LMDjaZa3yjbyTo2A2RRocqiaRfaZCdd/0BH47ZHfSoqOautH++7oUBVP9tOOjjwOxOULGUkxsC33QwDbgOnIhkOWHu1gLLtO5ZAyTDhqBq8YTId9Qg3e1cAF7SvzvYIStms2XY4pGdlsMb55hoHCAwPkiSgM0795NhU+GGxIKqsZFthwBcWMrioJjyP96Hzv3Zf8WaNRRuG0/vTbpoIe4hwdpdGC9LaBJl7N2fMEMUbuuGCNcZQNydlEHdbHp6lof3YnDfaHSoSBsi3+voO4YP1Spwd+PL0GuYipP/2WGHiu0I9eBwcIw/vHwvl0BBtWzzhMi3bKUOHPEhlsKMAAVW/2tBlT9GUN0fuD3qFB+QfWCSL0cwG4KqE4MIotAaIseztaMfeCT/CqmjZd8oqVg2MAhSseyg3AtOhDdvi8BFpXyQAc3CAc2rO4tbT8aMB+hThsQNkeuzQa0mGutuHPjhWhkeHCT5G6boncC6/jjregMEVRzHndbfWUbU2gJkdD8Nm3779KXAsmRU4f5iQfWVn50c/Xh3oUlulVPUC0HVxT5e+JZAu3FBORV2NU+gefXbE2ZjtCGSSD3ud8rohy4vdypDDG7kQtvvhr93uw+tiPbHJIqQWnqPEW4k90tBxXeZ0Wgzek15r4WfmyYZdCWort1WynVA207RTMggHLZuKpoXU0NnBqF85P5WCKacZaw14XEf5w9rPzPvQ/tchngjBX3KEDZEXjozCPw55OPYWTURjpQXpoNIOm+X1E1FdBoiyxd2wyCdT5hRzc0JjJQm0e2f1GOudLD0sw6V8DsIKnF+w9Fvd7AM1VmH38jfqWaweYTylpMrL/LqPV92sBoKtwv+/m2Z8KKD1cghzRnMXzM/czcTlj8Pjh7fyGqwDNHYyVmHqgP+3j7SSWEa3ruz50nxXOE+3iAse43yXloENhWNWwb5Dfg7yzOTRia81eZvmsRUm08ZPt4gqKODG3u7jg47WEPE1RFBtUoC8dG8t6a8pzn2r3IBahLA35dJ54KqlaOLfhbiHZAnRpCvGiT+K5Ue7CFNyns1E141idlUuI8XVM1MOL9z0IHA0q8JqvDhHSoepbzxfX13MIlp2GeCin3wPqQ0jghI325q88Ig5YPLvV9o29s7eYcmgS3Dz9+mIcI2Ke9UwBh4gwILhqxvFVTtHN3Hy2hQYBkG2jKkeodZ15T36OgRbt0AmgTwd7Rl+OCGCKC8URpGURiGQeDjUyVoEh0oXLiyfmPugwVVPdIYxGkGX79bbhvFn3sR2HDyxSqpV8IK/kPpIszo2yxLffhC5AnRC5F7r7IHlgb7Vylr2kMNAiclNE2ieUU1MMm3vdy6bbGC8qXhLFe/g+XBApfdv8Wd4mf0/kdeAP9t+AchwWMjGWFc/wAAAABJRU5ErkJggg==";
+
+const STORAGE_BUCKET = "permit-files";
+const DEFAULT_ORANGE_THRESHOLD = 30;
+const DEFAULT_WARNING_DAYS = [30, 14, 7, 3];
+
+/* ============================================================================
+   Logica date pura (testabile anche con Node, senza browser).
+   Confronto per giorno civile nel fuso Europe/Zurich: un permesso che
+   scade "oggi" è ancora valido oggi (in scadenza), scaduto da domani.
+   ============================================================================ */
+
+// Data civile odierna a Zurigo, come "YYYY-MM-DD".
+function todayZurichISO(now = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Zurich",
+    year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(now);
+  const get = (type) => parts.find((p) => p.type === type).value;
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+// Accetta "YYYY-MM-DD" (anche con ora, viene presa la parte data) oppure
+// un oggetto Date (convertito nel giorno civile di Zurigo).
+// Restituisce { y, m, d } oppure null se non valida.
+function parseCivilDate(value) {
+  if (!value) return null;
+  let iso;
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return null;
+    iso = todayZurichISO(value);
+  } else {
+    iso = String(value).slice(0, 10);
+  }
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!match) return null;
+  const y = Number(match[1]), m = Number(match[2]), d = Number(match[3]);
+  const check = new Date(Date.UTC(y, m - 1, d));
+  if (check.getUTCFullYear() !== y || check.getUTCMonth() !== m - 1 || check.getUTCDate() !== d) {
+    return null;
+  }
+  return { y, m, d };
+}
+
+function civilDayNumber({ y, m, d }) {
+  return Math.floor(Date.UTC(y, m - 1, d) / 86400000);
+}
+
+// Giorni civili da `today` alla scadenza: 0 = scade oggi, -1 = scaduto ieri.
+// `today` è opzionale (default: oggi a Zurigo); nei test si passa una data finta.
+function daysUntil(expiry, today) {
+  const exp = parseCivilDate(expiry);
+  if (!exp) return null;
+  const ref = parseCivilDate(today || todayZurichISO());
+  if (!ref) return null;
+  return civilDayNumber(exp) - civilDayNumber(ref);
+}
+
+// Stato scadenza: 'scaduto' | 'in-scadenza' | 'valido'.
+// In scadenza = scade entro `threshold` giorni (incluso oggi e il giorno
+// esatto della soglia). Senza data valida: 'valido' (la scadenza è
+// obbligatoria nel form, qui è solo una rete di sicurezza).
+function permitStatus(expiry, threshold = DEFAULT_ORANGE_THRESHOLD, today) {
+  const days = daysUntil(expiry, today);
+  if (days === null) return "valido";
+  if (days < 0) return "scaduto";
+  const limit = Number.isFinite(Number(threshold)) ? Number(threshold) : DEFAULT_ORANGE_THRESHOLD;
+  if (days <= limit) return "in-scadenza";
+  return "valido";
+}
+
+// Esportazione per i test Node (nel browser `module` non esiste).
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { daysUntil, permitStatus, todayZurichISO, parseCivilDate };
+}
+
+/* ============================================================================
+   Tipi veicolo e icone SVG disegnate inline.
+   Stile coerente: tratto antracite, carrozzeria giallo RAL 1007,
+   vetri azzurro chiaro, su fondo giallo chiaro (vedi styles.css).
+   ============================================================================ */
+
+const VEHICLE_TYPES = [
+  { value: "autogru", label: "Autogru" },
+  { value: "autocarro", label: "Autocarro" },
+  { value: "semirimorchio", label: "Semirimorchio" },
+  { value: "rimorchio", label: "Rimorchio" },
+  { value: "sollevatore", label: "Sollevatore" },
+  { value: "escavatore", label: "Escavatore" },
+  { value: "furgone", label: "Furgone" },
+];
+const VEHICLE_TYPE_LABELS = Object.fromEntries(VEHICLE_TYPES.map((t) => [t.value, t.label]));
+
+function vehicleTypeLabel(type) {
+  if (!type) return "Altro";
+  if (VEHICLE_TYPE_LABELS[type]) return VEHICLE_TYPE_LABELS[type];
+  // Tipo personalizzato scritto dall'admin: prima lettera maiuscola.
+  const custom = String(type).trim();
+  return custom.charAt(0).toUpperCase() + custom.slice(1);
+}
+
+const ICON_INK = "#232323";
+const ICON_BODY = "#E49E00";
+const ICON_BODY_LIGHT = "#F5C542";
+const ICON_GLASS = "#D9EDF7";
+
+function svgWheel(cx, cy = 56, r = 7) {
+  return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${ICON_INK}"/>
+    <circle cx="${cx}" cy="${cy}" r="${(r * 0.45).toFixed(1)}" fill="#FFFFFF"/>
+    <circle cx="${cx}" cy="${cy}" r="${(r * 0.18).toFixed(1)}" fill="${ICON_INK}"/>`;
+}
+const SVG_GROUND = `<line x1="4" y1="64" x2="116" y2="64" stroke="${ICON_INK}" stroke-width="2.5" stroke-linecap="round" opacity="0.35"/>`;
+const SVG_STROKE = `stroke="${ICON_INK}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"`;
+
+const VEHICLE_ICONS = {
+  // Autogru: telaio con cabina, stabilizzatori, ralla e braccio
+  // telescopico sollevato con cavo e gancio.
+  autogru: `
+    ${SVG_GROUND}
+    <line x1="20" y1="52" x2="13" y2="62" ${SVG_STROKE}/>
+    <line x1="68" y1="52" x2="75" y2="62" ${SVG_STROKE}/>
+    <line x1="8" y1="63" x2="18" y2="63" ${SVG_STROKE}/>
+    <line x1="70" y1="63" x2="80" y2="63" ${SVG_STROKE}/>
+    <rect x="8" y="45" width="88" height="8" rx="2" fill="${ICON_BODY}" ${SVG_STROKE}/>
+    <path d="M78 45 V31 h11 l9 9 v5 z" fill="${ICON_BODY}" ${SVG_STROKE}/>
+    <path d="M82 35 h6 l6 6 h-12 z" fill="${ICON_GLASS}" ${SVG_STROKE}/>
+    <rect x="24" y="34" width="12" height="11" rx="2" fill="${ICON_INK}"/>
+    <rect x="36" y="37" width="18" height="8" rx="2" fill="${ICON_BODY_LIGHT}" ${SVG_STROKE}/>
+    <polygon points="43,40 100,7 105,13 49,44" fill="${ICON_BODY}" ${SVG_STROKE}/>
+    <line x1="62" y1="29" x2="97" y2="10" stroke="${ICON_INK}" stroke-width="2"/>
+    <line x1="102" y1="11" x2="102" y2="30" stroke="${ICON_INK}" stroke-width="2.5"/>
+    <path d="M102 30 v4 a4 4 0 1 1 -4 -4" fill="none" ${SVG_STROKE}/>
+    ${svgWheel(26)}${svgWheel(58)}${svgWheel(88)}`,
+
+  // Autocarro: cassone con sponde e cabina.
+  autocarro: `
+    ${SVG_GROUND}
+    <rect x="6" y="17" width="62" height="29" rx="2" fill="${ICON_BODY}" ${SVG_STROKE}/>
+    <line x1="6" y1="27" x2="68" y2="27" stroke="${ICON_INK}" stroke-width="2"/>
+    <line x1="21" y1="17" x2="21" y2="46" stroke="${ICON_INK}" stroke-width="2"/>
+    <line x1="37" y1="17" x2="37" y2="46" stroke="${ICON_INK}" stroke-width="2"/>
+    <line x1="53" y1="17" x2="53" y2="46" stroke="${ICON_INK}" stroke-width="2"/>
+    <path d="M72 46 V27 h15 l13 11 v8 z" fill="${ICON_BODY}" ${SVG_STROKE}/>
+    <path d="M76 31 h9 l9 8 H76 z" fill="${ICON_GLASS}" ${SVG_STROKE}/>
+    <line x1="6" y1="50" x2="104" y2="50" ${SVG_STROKE}/>
+    ${svgWheel(24)}${svgWheel(44)}${svgWheel(90)}`,
+
+  // Semirimorchio stradale: lungo cassone, ralla davanti sotto il piano,
+  // carrelli (piedini) e tandem posteriore. Nessuna cabina, non roulotte.
+  semirimorchio: `
+    ${SVG_GROUND}
+    <rect x="8" y="13" width="102" height="33" rx="2" fill="${ICON_BODY}" ${SVG_STROKE}/>
+    <line x1="8" y1="23" x2="110" y2="23" stroke="${ICON_INK}" stroke-width="2"/>
+    <line x1="32" y1="13" x2="32" y2="46" stroke="${ICON_INK}" stroke-width="2"/>
+    <line x1="56" y1="13" x2="56" y2="46" stroke="${ICON_INK}" stroke-width="2"/>
+    <line x1="80" y1="13" x2="80" y2="46" stroke="${ICON_INK}" stroke-width="2"/>
+    <line x1="100" y1="13" x2="100" y2="46" stroke="${ICON_INK}" stroke-width="2.5"/>
+    <rect x="14" y="46" width="22" height="4" fill="${ICON_INK}"/>
+    <line x1="25" y1="50" x2="25" y2="55" ${SVG_STROKE}/>
+    <line x1="38" y1="46" x2="38" y2="60" ${SVG_STROKE}/>
+    <line x1="44" y1="46" x2="44" y2="60" ${SVG_STROKE}/>
+    <line x1="34" y1="61" x2="48" y2="61" ${SVG_STROKE}/>
+    <line x1="8" y1="50" x2="110" y2="50" ${SVG_STROKE}/>
+    ${svgWheel(84)}${svgWheel(100)}`,
+
+  // Rimorchio: cassone più corto con timone e occhione davanti.
+  rimorchio: `
+    ${SVG_GROUND}
+    <line x1="32" y1="40" x2="10" y2="52" ${SVG_STROKE}/>
+    <line x1="32" y1="48" x2="10" y2="52" ${SVG_STROKE}/>
+    <circle cx="8" cy="52" r="3.5" fill="#FFFFFF" ${SVG_STROKE}/>
+    <rect x="32" y="27" width="72" height="19" rx="2" fill="${ICON_BODY}" ${SVG_STROKE}/>
+    <line x1="32" y1="35" x2="104" y2="35" stroke="${ICON_INK}" stroke-width="2"/>
+    <line x1="50" y1="27" x2="50" y2="46" stroke="${ICON_INK}" stroke-width="2"/>
+    <line x1="68" y1="27" x2="68" y2="46" stroke="${ICON_INK}" stroke-width="2"/>
+    <line x1="86" y1="27" x2="86" y2="46" stroke="${ICON_INK}" stroke-width="2"/>
+    <line x1="32" y1="50" x2="104" y2="50" ${SVG_STROKE}/>
+    <line x1="98" y1="50" x2="98" y2="60" ${SVG_STROKE}/>
+    <line x1="93" y1="61" x2="103" y2="61" ${SVG_STROKE}/>
+    ${svgWheel(58)}${svgWheel(76)}`,
+
+  // Sollevatore telescopico: corpo basso, cabina, braccio con piastra
+  // portaf forche e forche.
+  sollevatore: `
+    ${SVG_GROUND}
+    <path d="M18 50 v-9 a5 5 0 0 1 5 -5 h46 a5 5 0 0 1 5 5 v9 z" fill="${ICON_BODY}" ${SVG_STROKE}/>
+    <path d="M32 36 V20 a4 4 0 0 1 4 -4 h18 a4 4 0 0 1 4 4 v16 z" fill="${ICON_BODY}" ${SVG_STROKE}/>
+    <rect x="37" y="20" width="16" height="12" fill="${ICON_GLASS}" ${SVG_STROKE}/>
+    <polygon points="62,38 100,15 104,21 68,42" fill="${ICON_BODY_LIGHT}" ${SVG_STROKE}/>
+    <line x1="106" y1="13" x2="106" y2="36" ${SVG_STROKE}/>
+    <line x1="106" y1="36" x2="117" y2="36" ${SVG_STROKE}/>
+    <line x1="106" y1="29" x2="114" y2="29" stroke="${ICON_INK}" stroke-width="2.5" stroke-linecap="round"/>
+    ${svgWheel(32, 55, 9)}${svgWheel(66, 55, 9)}`,
+
+  // Escavatore: cingoli, torretta con cabina, braccio, avambraccio e benna.
+  escavatore: `
+    ${SVG_GROUND}
+    <rect x="16" y="51" width="54" height="12" rx="6" fill="${ICON_INK}"/>
+    <circle cx="26" cy="57" r="3.5" fill="#FFFFFF"/>
+    <circle cx="43" cy="57" r="3.5" fill="#FFFFFF"/>
+    <circle cx="60" cy="57" r="3.5" fill="#FFFFFF"/>
+    <path d="M24 51 v-11 a4 4 0 0 1 4 -4 h34 a4 4 0 0 1 4 4 v11 z" fill="${ICON_BODY}" ${SVG_STROKE}/>
+    <path d="M29 36 V19 a4 4 0 0 1 4 -4 h14 a4 4 0 0 1 4 4 v17 z" fill="${ICON_BODY}" ${SVG_STROKE}/>
+    <rect x="34" y="19" width="12" height="13" fill="${ICON_GLASS}" ${SVG_STROKE}/>
+    <polygon points="60,40 86,15 91,20 67,44" fill="${ICON_BODY}" ${SVG_STROKE}/>
+    <polygon points="88,17 104,36 99,40 84,22" fill="${ICON_BODY_LIGHT}" ${SVG_STROKE}/>
+    <path d="M99 38 q12 1 11 11 q-8 3 -14 -3 q-2 -5 3 -8 z" fill="${ICON_INK}"/>
+    <line x1="66" y1="34" x2="84" y2="22" stroke="${ICON_INK}" stroke-width="2"/>`,
+
+  // Furgone.
+  furgone: `
+    ${SVG_GROUND}
+    <path d="M8 52 V25 a6 6 0 0 1 6 -6 h48 l21 13 q15 4 19 12 v8 z" fill="${ICON_BODY}" ${SVG_STROKE}/>
+    <path d="M68 23 l13 8 q9 3 12 9 H68 z" fill="${ICON_GLASS}" ${SVG_STROKE}/>
+    <rect x="40" y="24" width="20" height="24" fill="none" stroke="${ICON_INK}" stroke-width="2"/>
+    <line x1="8" y1="36" x2="40" y2="36" stroke="${ICON_INK}" stroke-width="2"/>
+    <line x1="8" y1="52" x2="102" y2="52" ${SVG_STROKE}/>
+    ${svgWheel(28)}${svgWheel(86)}`,
+
+  // Altro / generico: mezzo stilizzato con punto interrogativo.
+  altro: `
+    ${SVG_GROUND}
+    <rect x="8" y="24" width="64" height="24" rx="3" fill="${ICON_BODY_LIGHT}" stroke="${ICON_INK}" stroke-width="3" stroke-dasharray="7 5" stroke-linejoin="round"/>
+    <path d="M76 48 V31 h12 l11 10 v7 z" fill="${ICON_BODY}" ${SVG_STROKE}/>
+    <path d="M80 35 h6 l7 6 H80 z" fill="${ICON_GLASS}" ${SVG_STROKE}/>
+    <text x="40" y="43" text-anchor="middle" font-size="22" font-weight="900" fill="${ICON_INK}" font-family="inherit">?</text>
+    <line x1="8" y1="52" x2="103" y2="52" ${SVG_STROKE}/>
+    ${svgWheel(26)}${svgWheel(56)}${svgWheel(88)}`,
+};
+
+const ICON_OPTIONS = [
+  { value: "autogru", label: "Autogru" },
+  { value: "autocarro", label: "Autocarro" },
+  { value: "semirimorchio", label: "Semirimorchio" },
+  { value: "rimorchio", label: "Rimorchio" },
+  { value: "sollevatore", label: "Sollevatore" },
+  { value: "escavatore", label: "Escavatore" },
+  { value: "furgone", label: "Furgone" },
+  { value: "altro", label: "Altro" },
+];
+
+function vehicleIconSVG(icon, label = "") {
+  const art = VEHICLE_ICONS[icon] || VEHICLE_ICONS.altro;
+  const title = label ? `<title>${esc(label)}</title>` : "";
+  return `<svg viewBox="0 0 120 72" role="img" aria-label="${esc(label || "Veicolo")}" focusable="false">${title}${art}</svg>`;
+}
+
+function defaultIconForType(type) {
+  return VEHICLE_ICONS[type] ? type : "altro";
+}
+
+/* ------------------------------ Stato ------------------------------ */
+
+const $app = typeof document !== "undefined" ? document.getElementById("app") : null;
+const $modalRoot = typeof document !== "undefined" ? document.getElementById("modal-root") : null;
+const $toastRoot = typeof document !== "undefined" ? document.getElementById("toast-root") : null;
+
+const state = {
+  supabase: null,
+  session: null,
+  profile: null,            // profilo dell'utente loggato
+  profiles: [],             // admin: tutti i profili (per Impostazioni)
+  vehicles: [],
+  permits: [],
+  settings: {               // notification_settings (singleton id=1)
+    id: 1,
+    enabled: true,
+    warning_days: [...DEFAULT_WARNING_DAYS],
+    recipients: [],
+    orange_threshold_days: DEFAULT_ORANGE_THRESHOLD,
+  },
+  view: "panoramica",       // panoramica | veicoli | veicolo | impostazioni | profilo
+  selectedVehicleId: null,
+  panoramicaFilter: "tutti", // tutti | scaduto | in-scadenza | valido
+  vehicleSearch: "",
+  vehicleTypeFilter: "tutti",
+  vehicleStatusFilter: "tutti",
+  showArchivedVehicles: false,
+  authMode: "login",        // login | forgot
+  needsPasswordSetup: false,
+  booting: true,
+};
+
+// Cache in memoria delle URL firmate delle foto veicolo (path -> {url, expiresAt}).
+const signedUrlCache = new Map();
+
+const MONTHS_IT = ["Gennaio", "Febbraio", "Marzo", "Aprile", "Maggio", "Giugno",
+                   "Luglio", "Agosto", "Settembre", "Ottobre", "Novembre", "Dicembre"];
+
+/* ------------------------------ Utility ------------------------------ */
+
+function esc(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+
+function fmtDate(iso) {
+  const p = parseCivilDate(iso);
+  if (!p) return "—";
+  return `${p.d} ${MONTHS_IT[p.m - 1].slice(0, 3).toLowerCase()} ${p.y}`;
+}
+
+// Numeri con virgola decimale italiana: 16.5 -> "16,5", 40 -> "40".
+function fmtNum(value) {
+  if (value === null || value === undefined || value === "") return "";
+  const n = Number(value);
+  if (!Number.isFinite(n)) return String(value);
+  const rounded = Math.round(n * 100) / 100;
+  return String(rounded).replace(".", ",");
+}
+
+function initials(name, email) {
+  const base = (name || email || "?").trim();
+  const parts = base.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return base.slice(0, 2).toUpperCase();
+}
+
+function normalizeText(value) {
+  return String(value ?? "")
+    .toLowerCase()
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
+function isAdmin() { return Boolean(state.profile && state.profile.role === "admin"); }
+function roleLabel(role) { return role === "admin" ? "Amministratore" : "Solo visualizzazione"; }
+
+function orangeThreshold() {
+  const n = Number(state.settings && state.settings.orange_threshold_days);
+  return Number.isFinite(n) && n >= 0 ? n : DEFAULT_ORANGE_THRESHOLD;
+}
+
+function statusOfPermit(permit) {
+  return permitStatus(permit.expiry_date, orangeThreshold());
+}
+
+function statusLabel(status) {
+  return {
+    "valido": "Valido",
+    "in-scadenza": "In scadenza",
+    "scaduto": "Scaduto",
+    "archiviato": "Archiviato",
+    "nessuno": "Senza permessi",
+  }[status] || status;
+}
+
+function statusPill(status) {
+  return `<span class="status-pill status-${esc(status)}">${esc(statusLabel(status))}</span>`;
+}
+
+// "scade oggi" / "tra 3 giorni" / "scaduto da 5 giorni"
+function daysLabel(days) {
+  if (days === null || days === undefined) return "";
+  if (days === 0) return "scade oggi";
+  if (days === 1) return "scade domani";
+  if (days > 1) return `tra ${days} giorni`;
+  if (days === -1) return "scaduto ieri";
+  return `scaduto da ${Math.abs(days)} giorni`;
+}
+
+function vehicleById(id) { return state.vehicles.find((v) => v.id === id) || null; }
+function permitsOfVehicle(vehicleId, status = null) {
+  return state.permits
+    .filter((p) => p.vehicle_id === vehicleId && (!status || p.status === status))
+    .sort((a, b) => String(a.expiry_date).localeCompare(String(b.expiry_date)));
+}
+function activePermits() {
+  // Permessi attivi di veicoli non archiviati, ordinati per scadenza.
+  const archivedIds = new Set(state.vehicles.filter((v) => v.is_archived).map((v) => v.id));
+  return state.permits
+    .filter((p) => p.status === "active" && !archivedIds.has(p.vehicle_id))
+    .sort((a, b) => String(a.expiry_date).localeCompare(String(b.expiry_date)));
+}
+// Permesso attivo più urgente del veicolo (scadenza più vicina/passata).
+function urgentPermitOf(vehicleId) {
+  const list = permitsOfVehicle(vehicleId, "active");
+  return list.length ? list[0] : null;
+}
+function vehicleStatus(vehicle) {
+  const urgent = urgentPermitOf(vehicle.id);
+  return urgent ? statusOfPermit(urgent) : "nessuno";
+}
+
+function toast(message, kind = "") {
+  if (!$toastRoot) return;
+  const el = document.createElement("div");
+  el.className = `toast ${kind}`;
+  el.textContent = message;
+  $toastRoot.appendChild(el);
+  setTimeout(() => el.remove(), 4500);
+}
+
+function friendlyError(error) {
+  const msg = (error && error.message) || String(error || "Errore sconosciuto");
+  if (/invalid login credentials/i.test(msg)) return "Email o password non corretti.";
+  if (/email not confirmed/i.test(msg)) return "Email non ancora confermata: controlla la posta e clicca il link di conferma.";
+  if (/user already registered|already been registered/i.test(msg)) return "Esiste già un account con questa email.";
+  if (/password should be at least|weak password/i.test(msg)) return "Password troppo corta o debole: usa almeno 8 caratteri.";
+  if (/rate limit|too many requests/i.test(msg)) return "Troppe richieste in poco tempo: aspetta qualche minuto e riprova.";
+  if (/jwt expired|invalid jwt|session.*expired/i.test(msg)) return "Sessione scaduta: esci e accedi di nuovo.";
+  if (/row-level security|permission denied|not authorized|unauthorized/i.test(msg)) {
+    return "Operazione non consentita per il tuo profilo (solo l'amministratore può modificare).";
+  }
+  if (/duplicate key|unique/i.test(msg)) return "Esiste già un elemento con lo stesso valore univoco.";
+  if (/foreign key/i.test(msg)) return "Operazione non possibile: l'elemento è collegato ad altri dati.";
+  if (/bucket not found/i.test(msg)) return "Archivio file non ancora creato su Supabase (bucket \"permit-files\").";
+  if (/payload too large|entity too large|file size/i.test(msg)) return "File troppo grande: prova con un file più leggero.";
+  if (/mime type|invalid file type/i.test(msg)) return "Tipo di file non accettato: usa PDF o una foto (JPG/PNG).";
+  if (/failed to fetch|network/i.test(msg)) return "Problema di connessione: controlla la rete e riprova.";
+  return msg;
+}
+
+function siteUrl() {
+  const cfg = (typeof window !== "undefined" && window.APP_CONFIG) || {};
+  if (cfg.SITE_URL && !cfg.SITE_URL.includes("INSERIRE")) return cfg.SITE_URL;
+  return window.location.origin + window.location.pathname;
+}
+
+/* ------------------------------ Avvio / auth ------------------------------ */
+
+function isConfigured() {
+  const cfg = (typeof window !== "undefined" && window.APP_CONFIG) || {};
+  return Boolean(
+    cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY
+    && !cfg.SUPABASE_URL.includes("INSERIRE")
+    && !cfg.SUPABASE_ANON_KEY.includes("INSERIRE")
+    && /^https:\/\/.+\.supabase\.co\/?$/.test(String(cfg.SUPABASE_URL).trim())
+    && String(cfg.SUPABASE_ANON_KEY).trim().length >= 20
+  );
+}
+
+async function init() {
+  // Link di invito / recupero password: dopo l'accesso via link,
+  // l'utente deve impostare la propria password.
+  const hash = window.location.hash || "";
+  if (/type=(invite|recovery)/.test(hash)) state.needsPasswordSetup = true;
+  const hashParams = new URLSearchParams(hash.replace(/^#/, ""));
+  const hashError = hashParams.get("error_description");
+
+  if (!isConfigured()) { renderSetup(); return; }
+  if (!window.supabase || !window.supabase.createClient) {
+    renderFatal("Impossibile caricare la libreria Supabase. Controlla la connessione e ricarica la pagina.");
+    return;
+  }
+
+  state.supabase = window.supabase.createClient(
+    window.APP_CONFIG.SUPABASE_URL.trim(),
+    window.APP_CONFIG.SUPABASE_ANON_KEY.trim()
+  );
+
+  const { data } = await state.supabase.auth.getSession();
+  state.session = data.session;
+
+  state.supabase.auth.onAuthStateChange(async (event, session) => {
+    if (state.booting) return;
+    if (event === "PASSWORD_RECOVERY") state.needsPasswordSetup = true;
+    const wasLogged = Boolean(state.session);
+    state.session = session;
+    if (session && !wasLogged) await loadAndRender();
+    if (!session && wasLogged) {
+      state.profile = null;
+      state.vehicles = [];
+      state.permits = [];
+      signedUrlCache.clear();
+      renderLogin();
+    }
+  });
+
+  state.booting = false;
+  if (!state.session) {
+    renderLogin(hashError ? `Link non valido o scaduto: ${hashError}` : "");
+    return;
+  }
+  await loadAndRender();
+}
+
+async function loadAndRender() {
+  renderLoading();
+  try {
+    await loadData();
+  } catch (error) {
+    renderFatal(friendlyError(error));
+    return;
+  }
+  if (state.needsPasswordSetup) { renderSetPassword(); return; }
+  if (!state.profile) { renderNoProfile(); return; }
+  if (!state.profile.is_active) { renderInactive(); return; }
+  renderApp();
+}
+
+async function loadData() {
+  const sb = state.supabase;
+  const userId = state.session.user.id;
+
+  const [profileRes, vehiclesRes, permitsRes, settingsRes] = await Promise.all([
+    sb.from("profiles").select("*").eq("id", userId).maybeSingle(),
+    sb.from("vehicles").select("*").order("name"),
+    sb.from("permits").select("*").order("expiry_date"),
+    sb.from("notification_settings").select("*").eq("id", 1).maybeSingle(),
+  ]);
+  for (const res of [profileRes, vehiclesRes, permitsRes]) {
+    if (res.error) throw res.error;
+  }
+  state.profile = profileRes.data;
+  state.vehicles = vehiclesRes.data || [];
+  state.permits = permitsRes.data || [];
+  // Le impostazioni servono a tutti per la soglia arancione; se la lettura
+  // non è consentita si usano i valori di default senza bloccare il portale.
+  if (!settingsRes.error && settingsRes.data) {
+    state.settings = { ...state.settings, ...settingsRes.data };
+  }
+
+  if (isAdmin()) {
+    const profilesRes = await sb.from("profiles").select("*").order("full_name");
+    state.profiles = profilesRes.error ? [] : (profilesRes.data || []);
+  } else {
+    state.profiles = [];
+  }
+}
+
+async function refresh() {
+  await loadData();
+  renderApp();
+}
+
+/* --------------------- File: URL firmate e upload --------------------- */
+
+// URL firmata per mostrare la foto veicolo, con cache in memoria
+// (validità 1 ora, rinnovata prima della scadenza). I file permesso
+// invece si aprono con URL fresca da 60 secondi (vedi openPermitFile).
+async function signedPhotoUrl(path) {
+  if (!path) return null;
+  const cached = signedUrlCache.get(path);
+  if (cached && cached.expiresAt > Date.now() + 60000) return cached.url;
+  const { data, error } = await state.supabase.storage
+    .from(STORAGE_BUCKET).createSignedUrl(path, 3600);
+  if (error || !data) return null;
+  signedUrlCache.set(path, { url: data.signedUrl, expiresAt: Date.now() + 3600 * 1000 });
+  return data.signedUrl;
+}
+
+// Dopo ogni rendering: carica le foto veicolo negli elementi predisposti.
+function hydratePhotos(root = document) {
+  root.querySelectorAll("[data-photo-path]").forEach(async (el) => {
+    const path = el.getAttribute("data-photo-path");
+    const url = await signedPhotoUrl(path);
+    if (!url || !el.isConnected) return;
+    const img = document.createElement("img");
+    img.src = url;
+    img.alt = el.getAttribute("data-photo-alt") || "";
+    img.loading = "lazy";
+    el.replaceChildren(img);
+  });
+}
+
+function sanitizeFileName(name) {
+  const clean = String(name || "file")
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return clean || "file";
+}
+
+function fileExtension(name, fallback = "jpg") {
+  const match = /\.([a-zA-Z0-9]{2,5})$/.exec(String(name || ""));
+  return match ? match[1].toLowerCase() : fallback;
+}
+
+async function uploadToBucket(path, file) {
+  const { error } = await state.supabase.storage
+    .from(STORAGE_BUCKET)
+    .upload(path, file, { contentType: file.type || undefined, upsert: false });
+  if (error) throw error;
+  return path;
+}
+
+async function removeFromBucket(path) {
+  if (!path) return;
+  signedUrlCache.delete(path);
+  const { error } = await state.supabase.storage.from(STORAGE_BUCKET).remove([path]);
+  if (error) throw error;
+}
+
+/* ------------------------- Schermate speciali ------------------------- */
+
+function renderLoading() {
+  $app.innerHTML = `<div class="boot"><div class="boot-card">
+    <div class="spinner" aria-hidden="true"></div><p>Caricamento…</p></div></div>`;
+}
+
+function renderFatal(message) {
+  $app.innerHTML = `<div class="auth-wrap"><div class="auth-card">
+    <div class="logo-badge" aria-hidden="true">⚠️</div>
+    <h1>Qualcosa non va</h1>
+    <p class="subtitle">${esc(message)}</p>
+    <button class="btn btn-primary btn-block" data-action="reload">Ricarica la pagina</button>
+    ${copyrightFooter()}
+  </div></div>`;
+}
+
+// Portale non ancora collegato a Supabase (config.js con placeholder).
+function renderSetup() {
+  $app.innerHTML = `<div class="auth-wrap"><div class="auth-card wide">
+    <div class="company-logo-wrap"><img class="company-logo company-logo-sm" src="${LOGO_DATA_URI}" alt="Logo ${COMPANY_NAME}" /></div>
+    <h1 style="text-align:center">Portale da collegare</h1>
+    <p class="subtitle" style="text-align:center">
+      Il portale <strong>${APP_SUBTITLE}</strong> è pronto, ma mancano i dati
+      di collegamento a Supabase (login e database condiviso).
+    </p>
+    <ol class="setup-steps">
+      <li>Crea il progetto Supabase dedicato a questo portale (separato da quello ferie).</li>
+      <li>In <strong>SQL Editor</strong> esegui lo schema del progetto e crea il bucket privato
+          <code>permit-files</code> in Storage.</li>
+      <li>Crea il tuo utente amministratore in <strong>Authentication → Users</strong>.</li>
+      <li>Apri <code>config.js</code> e inserisci <strong>Project URL</strong> e chiave
+          <strong>publishable</strong> (Supabase → Project Settings → API).</li>
+      <li>Pubblica su GitHub Pages e invita i colleghi dalle Impostazioni del portale.</li>
+    </ol>
+    <p class="small muted">Non inserire mai la chiave <code>secret</code> / <code>service_role</code>
+    nel frontend: quella deve restare segreta, solo lato server.</p>
+    <button class="btn btn-primary btn-block" data-action="reload">Ho configurato, ricarica</button>
+    ${copyrightFooter()}
+  </div></div>`;
+}
+
+function authHeaderHTML() {
+  return `<div class="company-logo-wrap"><img class="company-logo" src="${LOGO_DATA_URI}" alt="Logo ${COMPANY_NAME}" /></div>
+    <h1>${COMPANY_NAME}</h1>
+    <p class="brand-subtitle">${APP_SUBTITLE}</p>`;
+}
+
+function renderLogin(errorMsg = "", okMsg = "") {
+  if (state.authMode === "forgot") { renderForgotPassword(errorMsg, okMsg); return; }
+  $app.innerHTML = `<div class="auth-wrap"><div class="auth-card">
+    ${authHeaderHTML()}
+    <p class="subtitle">Accedi per vedere veicoli, permessi e scadenze.</p>
+    ${errorMsg ? `<div class="form-error" role="alert">${esc(errorMsg)}</div>` : ""}
+    ${okMsg ? `<div class="form-ok">${esc(okMsg)}</div>` : ""}
+    <form id="login-form">
+      <div class="field">
+        <label for="login-email">Email</label>
+        <input class="input" id="login-email" type="email" autocomplete="email" required placeholder="nome@azienda.it" />
+      </div>
+      <div class="field">
+        <label for="login-password">Password</label>
+        <input class="input" id="login-password" type="password" autocomplete="current-password" required placeholder="La tua password" />
+      </div>
+      <button class="btn btn-primary btn-block" type="submit">Accedi</button>
+    </form>
+    <div class="mt">
+      <button class="link-btn" data-action="forgot-password">Password dimenticata?</button>
+    </div>
+    <p class="small muted mt">Accesso solo su invito: se non hai un account,
+    chiedi all'amministratore di invitarti via email.</p>
+    ${copyrightFooter()}
+  </div></div>`;
+}
+
+function renderForgotPassword(errorMsg = "", okMsg = "") {
+  $app.innerHTML = `<div class="auth-wrap"><div class="auth-card">
+    ${authHeaderHTML()}
+    <p class="subtitle">Scrivi la tua email: ti mandiamo un link per scegliere una nuova password.</p>
+    ${errorMsg ? `<div class="form-error" role="alert">${esc(errorMsg)}</div>` : ""}
+    ${okMsg ? `<div class="form-ok">${esc(okMsg)}</div>` : ""}
+    <form id="forgot-form">
+      <div class="field">
+        <label for="forgot-email">Email</label>
+        <input class="input" id="forgot-email" type="email" autocomplete="email" required placeholder="nome@azienda.it" />
+      </div>
+      <button class="btn btn-primary btn-block" type="submit">Mandami il link</button>
+    </form>
+    <div class="mt">
+      <button class="link-btn" data-action="back-to-login">Torna all'accesso</button>
+    </div>
+    ${copyrightFooter()}
+  </div></div>`;
+}
+
+function renderSetPassword(errorMsg = "") {
+  $app.innerHTML = `<div class="auth-wrap"><div class="auth-card">
+    <div class="logo-badge" aria-hidden="true">🔐</div>
+    <h1>Imposta la tua password</h1>
+    <p class="subtitle">Scegli la password con cui accederai al portale
+    ${APP_SUBTITLE} di ${COMPANY_NAME}.</p>
+    ${errorMsg ? `<div class="form-error" role="alert">${esc(errorMsg)}</div>` : ""}
+    <form id="set-password-form">
+      <div class="field">
+        <label for="new-password">Nuova password</label>
+        <input class="input" id="new-password" type="password" autocomplete="new-password" required minlength="8" placeholder="Almeno 8 caratteri" />
+      </div>
+      <div class="field">
+        <label for="new-password-2">Ripeti password</label>
+        <input class="input" id="new-password-2" type="password" autocomplete="new-password" required minlength="8" />
+      </div>
+      <button class="btn btn-primary btn-block" type="submit">Salva password ed entra</button>
+    </form>
+    ${copyrightFooter()}
+  </div></div>`;
+}
+
+function renderNoProfile() {
+  $app.innerHTML = `<div class="auth-wrap"><div class="auth-card">
+    <div class="logo-badge" aria-hidden="true">👤</div>
+    <h1>Profilo non ancora attivo</h1>
+    <p class="subtitle">Il tuo account esiste ma il profilo non risulta collegato.
+    Contatta l'amministratore e riprova tra qualche minuto.</p>
+    <button class="btn btn-ghost btn-block" data-action="logout">Esci</button>
+    ${copyrightFooter()}
+  </div></div>`;
+}
+
+function renderInactive() {
+  $app.innerHTML = `<div class="auth-wrap"><div class="auth-card">
+    <div class="logo-badge" aria-hidden="true">⛔</div>
+    <h1>Accesso disattivato</h1>
+    <p class="subtitle">Il tuo profilo è stato disattivato dall'amministratore.
+    Se pensi sia un errore, contattalo direttamente.</p>
+    <button class="btn btn-ghost btn-block" data-action="logout">Esci</button>
+    ${copyrightFooter()}
+  </div></div>`;
+}
+
+/* ------------------------------ Layout app ------------------------------ */
+
+function expiredCount() {
+  return activePermits().filter((p) => statusOfPermit(p) === "scaduto").length;
+}
+
+function renderApp() {
+  const me = state.profile;
+  const tabs = [
+    ["panoramica", "📋 Panoramica"],
+    ["veicoli", "🚛 Veicoli"],
+  ];
+  if (isAdmin()) tabs.push(["impostazioni", "⚙️ Impostazioni"]);
+  tabs.push(["profilo", "👤 Profilo"]);
+  const activeTab = state.view === "veicolo" ? "veicoli" : state.view;
+
+  $app.innerHTML = `
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <span class="brand-logo-wrap"><img class="brand-logo" src="${LOGO_SYMBOL_DATA_URI}" alt="" aria-hidden="true" /></span>
+          <span class="brand-text">
+            <span class="brand-name">${COMPANY_NAME}</span>
+            <span class="brand-sub">${APP_SUBTITLE}</span>
+          </span>
+        </div>
+        <div class="spacer"></div>
+        <div class="user-chip">
+          <span class="avatar" aria-hidden="true">${esc(initials(me.full_name, me.email))}</span>
+          <span class="user-name"><strong>${esc(me.full_name || me.email)}</strong></span>
+          <span class="role-badge ${isAdmin() ? "role-admin" : "role-viewer"}">${esc(roleLabel(me.role))}</span>
+          <button class="btn btn-ghost btn-sm" data-action="logout">Esci</button>
+        </div>
+      </div>
+      <nav class="tabs" aria-label="Sezioni del portale">
+        ${tabs.map(([view, label]) => `
+          <button class="tab ${activeTab === view ? "active" : ""}" data-action="goto" data-view="${view}"
+                  ${activeTab === view ? 'aria-current="page"' : ""}>
+            ${label}${view === "panoramica" && expiredCount() ? `<span class="count">${expiredCount()}</span>` : ""}
+          </button>`).join("")}
+      </nav>
+    </header>
+    <main class="page">${renderView()}</main>
+    ${copyrightFooter()}`;
+  hydratePhotos($app);
+}
+
+function renderView() {
+  switch (state.view) {
+    case "veicoli": return viewVehicles();
+    case "veicolo": return viewVehicleDetail();
+    case "impostazioni": return isAdmin() ? viewSettings() : viewPanoramica();
+    case "profilo": return viewProfile();
+    default: return viewPanoramica();
+  }
+}
+
+// Miniatura veicolo: foto propria se presente, altrimenti icona SVG.
+function vehicleThumbHTML(vehicle, large = false) {
+  const cls = `vehicle-thumb${large ? " large" : ""}`;
+  if (vehicle.photo_path) {
+    return `<span class="${cls}" data-photo-path="${esc(vehicle.photo_path)}"
+      data-photo-alt="Foto di ${esc(vehicle.name || "veicolo")}">
+      ${vehicleIconSVG(vehicle.icon, vehicleTypeLabel(vehicle.type))}</span>`;
+  }
+  return `<span class="${cls}">${vehicleIconSVG(vehicle.icon, vehicleTypeLabel(vehicle.type))}</span>`;
+}
+
+function vehicleMetaLine(vehicle) {
+  const bits = [];
+  if (vehicle.brand || vehicle.model) bits.push([vehicle.brand, vehicle.model].filter(Boolean).join(" "));
+  return bits.join(" · ");
+}
+
+function vehicleChipsHTML(vehicle) {
+  const chips = [`<span class="type-chip">${esc(vehicleTypeLabel(vehicle.type))}</span>`];
+  if (vehicle.plate) chips.push(`<span class="plate-chip">${esc(vehicle.plate)}</span>`);
+  if (vehicle.fleet_number) chips.push(`<span class="fleet-chip">N. ${esc(vehicle.fleet_number)}</span>`);
+  if (vehicle.is_archived) chips.push(`<span class="status-pill status-archiviato">Archiviato</span>`);
+  return chips.join(" ");
+}
+
+/* ------------------------------ Panoramica ------------------------------ */
+
+function viewPanoramica() {
+  const permits = activePermits();
+  const threshold = orangeThreshold();
+  const counts = { scaduto: 0, "in-scadenza": 0, valido: 0 };
+  for (const p of permits) counts[statusOfPermit(p)] += 1;
+
+  const filter = state.panoramicaFilter;
+  const shown = filter === "tutti" ? permits : permits.filter((p) => statusOfPermit(p) === filter);
+
+  const statCard = (key, cls, value, label) => `
+    <button type="button" class="stat ${cls} ${filter === key ? "selected" : ""}"
+            data-action="panoramica-filter" data-filter="${key}"
+            aria-pressed="${filter === key}">
+      <div class="value">${value}</div>
+      <div class="label">${label}</div>
+    </button>`;
+
+  return `
+    <div class="page-head">
+      <div>
+        <h2>Panoramica scadenze</h2>
+        <p class="lead">Permessi attivi ordinati per scadenza.
+        Arancione = scade entro ${threshold} giorni.</p>
+      </div>
+      ${isAdmin() ? `<button class="btn btn-primary" data-action="new-vehicle">➕ Nuovo veicolo</button>` : ""}
+    </div>
+
+    <div class="stats">
+      ${statCard("scaduto", "red", counts.scaduto, "🔴 Scaduti")}
+      ${statCard("in-scadenza", "orange", counts["in-scadenza"], `🟠 In scadenza (≤ ${threshold} gg)`)}
+      ${statCard("valido", "green", counts.valido, "🟢 Validi")}
+      ${statCard("tutti", "", permits.length, "Permessi attivi totali")}
+    </div>
+
+    <div class="card">
+      <h3>${filter === "tutti" ? "Tutti i permessi attivi" : `Permessi: ${statusLabel(filter).toLowerCase()}`}</h3>
+      <p class="card-sub">Tocca una riga per aprire la scheda del veicolo.</p>
+      ${shown.length ? `<div class="permit-list">${shown.map(permitRowHTML).join("")}</div>`
+        : emptyHTML(permits.length
+            ? "Nessun permesso in questa categoria. 🎉"
+            : "Non ci sono ancora permessi. " + (isAdmin()
+                ? "Aggiungi il primo veicolo con il pulsante qui sopra."
+                : "L'amministratore li inserirà presto."))}
+    </div>`;
+}
+
+function permitRowHTML(permit) {
+  const vehicle = vehicleById(permit.vehicle_id);
+  const status = statusOfPermit(permit);
+  const days = daysUntil(permit.expiry_date);
+  const vehicleName = vehicle ? (vehicle.name || vehicleTypeLabel(vehicle.type)) : "Veicolo";
+  const metaBits = [];
+  if (vehicle) {
+    metaBits.push(vehicleTypeLabel(vehicle.type));
+    if (vehicle.plate) metaBits.push(`Targa ${vehicle.plate}`);
+    if (vehicle.fleet_number) metaBits.push(`Flotta n. ${vehicle.fleet_number}`);
+  }
+  if (permit.issuer) metaBits.push(permit.issuer);
+  if (permit.permit_number) metaBits.push(`N. ${permit.permit_number}`);
+  return `
+    <button type="button" class="permit-row st-${status}"
+            data-action="open-vehicle" data-id="${esc(permit.vehicle_id)}">
+      <span class="permit-row-main">
+        <span class="permit-row-title">${esc(permit.name || "Permesso")} — ${esc(vehicleName)}</span><br>
+        <span class="permit-row-meta">${esc(metaBits.join(" · "))}</span>
+      </span>
+      <span class="permit-row-expiry">
+        <span class="date">${fmtDate(permit.expiry_date)}</span><br>
+        <span class="days ${days < 0 ? "overdue" : days <= orangeThreshold() ? "soon" : ""}">${esc(daysLabel(days))}</span>
+      </span>
+      ${statusPill(status)}
+    </button>`;
+}
+
+function emptyHTML(message) {
+  return `<div class="empty"><div class="big" aria-hidden="true">🗂️</div><p>${esc(message)}</p></div>`;
+}
+
+/* ------------------------------ Veicoli ------------------------------ */
+
+function viewVehicles() {
+  const typesPresent = [...new Set(state.vehicles.map((v) => v.type).filter(Boolean))];
+  const typeOptions = ["tutti", ...typesPresent]
+    .map((t) => `<option value="${esc(t)}" ${state.vehicleTypeFilter === t ? "selected" : ""}>
+      ${t === "tutti" ? "Tutti i tipi" : esc(vehicleTypeLabel(t))}</option>`).join("");
+  const statusOptions = [
+    ["tutti", "Tutte le scadenze"],
+    ["scaduto", "🔴 Con permessi scaduti"],
+    ["in-scadenza", "🟠 In scadenza"],
+    ["valido", "🟢 Validi"],
+    ["nessuno", "Senza permessi attivi"],
+  ].map(([value, label]) => `<option value="${value}" ${state.vehicleStatusFilter === value ? "selected" : ""}>${label}</option>`).join("");
+
+  return `
+    <div class="page-head">
+      <div>
+        <h2>Veicoli</h2>
+        <p class="lead">Cerca per nome, marca, modello, targa, numero di flotta o permesso.</p>
+      </div>
+      ${isAdmin() ? `<button class="btn btn-primary" data-action="new-vehicle">➕ Nuovo veicolo</button>` : ""}
+    </div>
+
+    <div class="toolbar" role="search">
+      <div class="field search-field">
+        <label for="vehicle-search">Cerca</label>
+        <input class="input" id="vehicle-search" type="search" autocomplete="off"
+               placeholder="Es. autogru, TI 123456, flotta 12…"
+               value="${esc(state.vehicleSearch)}" />
+      </div>
+      <div class="field filter-field">
+        <label for="vehicle-type-filter">Tipo veicolo</label>
+        <select class="input" id="vehicle-type-filter">${typeOptions}</select>
+      </div>
+      <div class="field filter-field">
+        <label for="vehicle-status-filter">Stato scadenza</label>
+        <select class="input" id="vehicle-status-filter">${statusOptions}</select>
+      </div>
+      <label class="checkline" for="show-archived">
+        <input type="checkbox" id="show-archived" ${state.showArchivedVehicles ? "checked" : ""} />
+        Mostra archiviati
+      </label>
+    </div>
+
+    <div id="vehicle-results">${vehicleResultsHTML()}</div>`;
+}
+
+function filteredVehicles() {
+  const query = normalizeText(state.vehicleSearch).trim();
+  return state.vehicles.filter((vehicle) => {
+    if (vehicle.is_archived && !state.showArchivedVehicles) return false;
+    if (state.vehicleTypeFilter !== "tutti" && vehicle.type !== state.vehicleTypeFilter) return false;
+    if (state.vehicleStatusFilter !== "tutti" && vehicleStatus(vehicle) !== state.vehicleStatusFilter) return false;
+    if (!query) return true;
+    const permitText = permitsOfVehicle(vehicle.id)
+      .map((p) => [p.name, p.issuer, p.permit_number].filter(Boolean).join(" "))
+      .join(" ");
+    const haystack = normalizeText([
+      vehicle.name, vehicle.brand, vehicle.model, vehicle.plate,
+      vehicle.fleet_number, vehicle.type, vehicleTypeLabel(vehicle.type),
+      vehicle.notes, permitText,
+    ].filter(Boolean).join(" "));
+    return query.split(/\s+/).every((word) => haystack.includes(word));
+  });
+}
+
+function vehicleResultsHTML() {
+  const list = filteredVehicles();
+  if (!list.length) {
+    return `<div class="card">${emptyHTML(state.vehicles.length
+      ? "Nessun veicolo trovato con questa ricerca o questi filtri."
+      : "Non ci sono ancora veicoli registrati." + (isAdmin() ? " Aggiungi il primo con «Nuovo veicolo»." : ""))}</div>`;
+  }
+  return `<div class="vehicle-grid">${list.map(vehicleCardHTML).join("")}</div>`;
+}
+
+function vehicleCardHTML(vehicle) {
+  const urgent = urgentPermitOf(vehicle.id);
+  const status = urgent ? statusOfPermit(urgent) : "nessuno";
+  const days = urgent ? daysUntil(urgent.expiry_date) : null;
+  return `
+    <button type="button" class="vehicle-card ${vehicle.is_archived ? "archived" : ""}"
+            data-action="open-vehicle" data-id="${esc(vehicle.id)}">
+      <span class="vehicle-card-top">
+        ${vehicleThumbHTML(vehicle)}
+        <span>
+          <span class="vehicle-card-name">${esc(vehicle.name || vehicleTypeLabel(vehicle.type))}</span><br>
+          ${vehicleMetaLine(vehicle) ? `<span class="vehicle-card-meta">${esc(vehicleMetaLine(vehicle))}</span><br>` : ""}
+          ${vehicleChipsHTML(vehicle)}
+        </span>
+      </span>
+      <span class="vehicle-card-urgent">
+        ${urgent
+          ? `<span><strong>${esc(urgent.name || "Permesso")}</strong><br>
+             <span class="muted">Scade il ${fmtDate(urgent.expiry_date)} · ${esc(daysLabel(days))}</span></span>
+             ${statusPill(status)}`
+          : `<span class="muted">Nessun permesso attivo</span>${statusPill("nessuno")}`}
+      </span>
+    </button>`;
+}
+
+// Aggiorna solo i risultati (la ricerca non perde il focus).
+function refreshVehicleResults() {
+  const box = document.getElementById("vehicle-results");
+  if (!box) return;
+  box.innerHTML = vehicleResultsHTML();
+  hydratePhotos(box);
+}
+
+/* --------------------------- Scheda veicolo --------------------------- */
+
+function viewVehicleDetail() {
+  const vehicle = vehicleById(state.selectedVehicleId);
+  if (!vehicle) {
+    return `<div class="card">${emptyHTML("Veicolo non trovato.")}
+      <div style="text-align:center"><button class="btn btn-primary" data-action="goto" data-view="veicoli">Torna ai veicoli</button></div></div>`;
+  }
+  const active = permitsOfVehicle(vehicle.id, "active");
+  const archived = permitsOfVehicle(vehicle.id, "archived")
+    .sort((a, b) => String(b.expiry_date).localeCompare(String(a.expiry_date)));
+  const admin = isAdmin();
+
+  return `
+    <button class="link-btn" data-action="goto" data-view="veicoli">← Tutti i veicoli</button>
+    <div class="card mt">
+      <div class="vehicle-head">
+        ${vehicleThumbHTML(vehicle, true)}
+        <div class="vehicle-head-main">
+          <h2>${esc(vehicle.name || vehicleTypeLabel(vehicle.type))}</h2>
+          <div>${vehicleChipsHTML(vehicle)}</div>
+          <dl class="detail-grid">
+            <dt>Tipo</dt><dd>${esc(vehicleTypeLabel(vehicle.type))}</dd>
+            ${vehicle.brand ? `<dt>Marca</dt><dd>${esc(vehicle.brand)}</dd>` : ""}
+            ${vehicle.model ? `<dt>Modello</dt><dd>${esc(vehicle.model)}</dd>` : ""}
+            ${vehicle.plate ? `<dt>Targa</dt><dd>${esc(vehicle.plate)}</dd>` : ""}
+            ${vehicle.fleet_number ? `<dt>Numero flotta</dt><dd>${esc(vehicle.fleet_number)}</dd>` : ""}
+            ${vehicle.notes ? `<dt>Note</dt><dd>${esc(vehicle.notes)}</dd>` : ""}
+          </dl>
+          ${admin ? `<div class="vehicle-head-actions">
+            <button class="btn btn-primary" data-action="new-permit" data-id="${esc(vehicle.id)}">➕ Aggiungi permesso</button>
+            <button class="btn btn-ghost" data-action="edit-vehicle" data-id="${esc(vehicle.id)}">✏️ Modifica veicolo</button>
+            ${vehicle.is_archived
+              ? `<button class="btn btn-green" data-action="restore-vehicle" data-id="${esc(vehicle.id)}">↩️ Ripristina veicolo</button>`
+              : `<button class="btn btn-ghost" data-action="archive-vehicle" data-id="${esc(vehicle.id)}">🗄️ Archivia veicolo</button>`}
+          </div>` : ""}
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Permessi attivi (${active.length})</h3>
+      <p class="card-sub">Ordinati per scadenza, dal più urgente.</p>
+      ${active.length ? active.map((p) => permitCardHTML(p, false)).join("")
+        : emptyHTML("Nessun permesso attivo per questo veicolo." + (admin ? " Aggiungine uno con «Aggiungi permesso»." : ""))}
+    </div>
+
+    ${archived.length ? `<div class="card">
+      <h3>Storico permessi archiviati (${archived.length})</h3>
+      <p class="card-sub">Permessi precedenti, sostituiti dai rinnovi. Restano consultabili.</p>
+      ${archived.map((p) => permitCardHTML(p, true)).join("")}
+    </div>` : ""}`;
+}
+
+function derogationsHTML(permit) {
+  const items = [];
+  const add = (label, value, unit) => {
+    if (value !== null && value !== undefined && value !== "") {
+      items.push(`<span class="derogation"><span class="der-label">${label}</span> <strong>${esc(fmtNum(value))} ${unit}</strong></span>`);
+    }
+  };
+  add("Lunghezza", permit.length_m, "m");
+  add("Larghezza", permit.width_m, "m");
+  add("Altezza", permit.height_m, "m");
+  add("Peso totale", permit.weight_t, "t");
+  add("Carico assi", permit.axle_load_t, "t");
+  if (permit.other_derogations) {
+    items.push(`<span class="derogation"><span class="der-label">Altre deroghe</span> <strong>${esc(permit.other_derogations)}</strong></span>`);
+  }
+  return items.length ? `<div class="derogations">${items.join("")}</div>` : "";
+}
+
+function permitCardHTML(permit, isArchived) {
+  const status = isArchived ? "archiviato" : statusOfPermit(permit);
+  const days = daysUntil(permit.expiry_date);
+  const admin = isAdmin();
+  const metaBits = [];
+  if (permit.issuer) metaBits.push(`Ente: ${permit.issuer}`);
+  if (permit.permit_number) metaBits.push(`N. ${permit.permit_number}`);
+  if (permit.issue_date) metaBits.push(`Rilasciato il ${fmtDate(permit.issue_date)}`);
+  if (isArchived && permit.archived_at) metaBits.push(`Archiviato il ${fmtDate(String(permit.archived_at).slice(0, 10))}`);
+
+  return `
+    <article class="permit-card st-${status}">
+      <div class="permit-card-head">
+        <div>
+          <div class="permit-card-title">${esc(permit.name || "Permesso")}</div>
+          <div class="permit-card-meta">${esc(metaBits.join(" · "))}</div>
+          <div class="mt">
+            <strong>Scadenza: ${fmtDate(permit.expiry_date)}</strong>
+            ${isArchived ? "" : `<span class="muted">(${esc(daysLabel(days))})</span>`}
+          </div>
+        </div>
+        ${statusPill(status)}
+      </div>
+      ${derogationsHTML(permit)}
+      ${permit.notes ? `<p class="small muted mt">${esc(permit.notes)}</p>` : ""}
+      <div class="permit-card-actions">
+        ${permit.file_path
+          ? `<button class="btn btn-ghost btn-sm" data-action="open-permit-file" data-id="${esc(permit.id)}">
+               📄 Apri file${permit.file_name ? ` (${esc(permit.file_name)})` : ""}</button>`
+          : `<span class="small muted">Nessun file allegato</span>`}
+        ${admin && !isArchived ? `
+          <button class="btn btn-green btn-sm" data-action="renew-permit" data-id="${esc(permit.id)}">🔁 Rinnova</button>
+          <button class="btn btn-ghost btn-sm" data-action="edit-permit" data-id="${esc(permit.id)}">✏️ Modifica</button>
+          <button class="btn btn-ghost btn-sm" data-action="delete-permit" data-id="${esc(permit.id)}">🗑️ Elimina</button>` : ""}
+        ${admin && isArchived ? `
+          <button class="btn btn-ghost btn-sm" data-action="delete-permit" data-id="${esc(permit.id)}">🗑️ Elimina dallo storico</button>` : ""}
+      </div>
+    </article>`;
+}
+
+/* ----------------------------- Impostazioni ----------------------------- */
+
+function viewSettings() {
+  const s = state.settings;
+  const warningDays = Array.isArray(s.warning_days) ? s.warning_days.join(", ") : DEFAULT_WARNING_DAYS.join(", ");
+  const recipients = Array.isArray(s.recipients) ? s.recipients.join("\n") : "";
+
+  return `
+    <h2>Impostazioni</h2>
+    <p class="lead">Solo l'amministratore vede questa sezione.</p>
+
+    <div class="card">
+      <h3>🔔 Notifiche scadenze via email</h3>
+      <p class="card-sub">Email automatiche prima della scadenza dei permessi.
+      La soglia arancione decide da quanti giorni prima un permesso è «in scadenza» nel portale.</p>
+      <form id="notification-settings-form">
+        <div class="switch-row">
+          <span>
+            <span class="switch-label">Notifiche attive</span><br>
+            <span class="switch-hint">Se spente, non viene mandata nessuna email di avviso.</span>
+          </span>
+          <label class="switch">
+            <input type="checkbox" id="notif-enabled" ${s.enabled ? "checked" : ""} aria-label="Notifiche attive" />
+            <span class="switch-track" aria-hidden="true"></span>
+          </label>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label for="notif-warning-days">Preavvisi (giorni prima della scadenza)</label>
+            <input class="input" id="notif-warning-days" type="text" inputmode="numeric"
+                   value="${esc(warningDays)}" placeholder="30, 14, 7, 3" />
+            <div class="hint">Numeri separati da virgola. Esempio: 30, 14, 7, 3 = email 1 mese, 2 settimane, 1 settimana e 3 giorni prima.</div>
+          </div>
+          <div class="field">
+            <label for="notif-orange-threshold">Soglia arancione (giorni)</label>
+            <input class="input" id="notif-orange-threshold" type="number" min="0" max="365" step="1"
+                   value="${esc(orangeThreshold())}" required />
+            <div class="hint">Entro questi giorni dalla scadenza il permesso diventa arancione in panoramica.</div>
+          </div>
+        </div>
+        <div class="field">
+          <label for="notif-recipients">Email destinatari</label>
+          <textarea class="input" id="notif-recipients" rows="3"
+                    placeholder="nome@azienda.it&#10;altro@azienda.it">${esc(recipients)}</textarea>
+          <div class="hint">Una email per riga (o separate da virgola). Puoi metterne più di una.</div>
+        </div>
+        <button class="btn btn-primary" type="submit">Salva impostazioni notifiche</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h3>✉️ Invita una persona</h3>
+      <p class="card-sub">L'accesso è solo su invito. La persona riceve un'email e imposta la sua password.
+      <strong>Amministratore</strong> = può modificare tutto.
+      <strong>Solo visualizzazione</strong> = vede veicoli e scadenze, non modifica niente.</p>
+      <div id="invite-result"></div>
+      <form id="invite-form" class="inline-form">
+        <div class="field">
+          <label for="invite-name">Nome e cognome</label>
+          <input class="input" id="invite-name" type="text" required placeholder="Es. Mario Rossi" />
+        </div>
+        <div class="field">
+          <label for="invite-email">Email</label>
+          <input class="input" id="invite-email" type="email" required placeholder="nome@azienda.it" />
+        </div>
+        <div class="field narrow">
+          <label for="invite-role">Ruolo</label>
+          <select class="input" id="invite-role">
+            <option value="viewer">Solo visualizzazione</option>
+            <option value="admin">Amministratore</option>
+          </select>
+        </div>
+        <button class="btn btn-primary" type="submit" id="invite-submit">Invia invito</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h3>👥 Persone con accesso (${state.profiles.length})</h3>
+      <p class="card-sub">Cambia ruolo o disattiva un accesso. Non puoi disattivare te stesso.</p>
+      ${state.profiles.length ? `<div class="table-scroll"><table class="list">
+        <thead><tr><th>Nome</th><th>Email</th><th>Ruolo</th><th>Stato</th><th>Azioni</th></tr></thead>
+        <tbody>${state.profiles.map(profileRowHTML).join("")}</tbody>
+      </table></div>` : emptyHTML("Nessun profilo trovato.")}
+    </div>`;
+}
+
+function profileRowHTML(profile) {
+  const isSelf = state.profile && profile.id === state.profile.id;
+  return `
+    <tr class="${profile.is_active ? "" : "row-inactive"}">
+      <td><strong>${esc(profile.full_name || "—")}</strong>${isSelf ? ' <span class="muted small">(tu)</span>' : ""}</td>
+      <td>${esc(profile.email || "—")}</td>
+      <td>
+        <select class="input" style="width:auto;padding:7px 10px" data-profile-role="${esc(profile.id)}"
+                aria-label="Ruolo di ${esc(profile.full_name || profile.email || "profilo")}">
+          <option value="viewer" ${profile.role === "viewer" ? "selected" : ""}>Solo visualizzazione</option>
+          <option value="admin" ${profile.role === "admin" ? "selected" : ""}>Amministratore</option>
+        </select>
+      </td>
+      <td>${profile.is_active
+        ? `<span class="status-pill status-valido">Attivo</span>`
+        : `<span class="status-pill status-archiviato">Disattivato</span>`}</td>
+      <td>
+        ${profile.is_active
+          ? `<button class="btn btn-ghost btn-sm" data-action="deactivate-profile" data-id="${esc(profile.id)}"
+               ${isSelf ? 'disabled title="Non puoi disattivare te stesso"' : ""}>Disattiva</button>`
+          : `<button class="btn btn-green btn-sm" data-action="activate-profile" data-id="${esc(profile.id)}">Riattiva</button>`}
+      </td>
+    </tr>`;
+}
+
+/* ------------------------------- Profilo ------------------------------- */
+
+function viewProfile() {
+  const me = state.profile;
+  return `
+    <h2>Profilo</h2>
+    <p class="lead">I tuoi dati di accesso al portale.</p>
+    <div class="card">
+      <dl class="detail-grid">
+        <dt>Nome</dt><dd>${esc(me.full_name || "—")}</dd>
+        <dt>Email</dt><dd>${esc(me.email || (state.session && state.session.user.email) || "—")}</dd>
+        <dt>Ruolo</dt><dd>${esc(roleLabel(me.role))}${isAdmin()
+          ? " — puoi aggiungere e modificare veicoli, permessi e accessi."
+          : " — puoi consultare veicoli e scadenze, senza modificare."}</dd>
+      </dl>
+    </div>
+    <div class="card">
+      <h3>🔐 Cambia password</h3>
+      <p class="card-sub">Almeno 8 caratteri. Non condividere mai la tua password con nessuno.</p>
+      <form id="change-password-form">
+        <div class="form-grid">
+          <div class="field">
+            <label for="change-password">Nuova password</label>
+            <input class="input" id="change-password" type="password" autocomplete="new-password"
+                   required minlength="8" placeholder="Almeno 8 caratteri" />
+          </div>
+          <div class="field">
+            <label for="change-password-2">Ripeti password</label>
+            <input class="input" id="change-password-2" type="password" autocomplete="new-password"
+                   required minlength="8" />
+          </div>
+        </div>
+        <button class="btn btn-primary" type="submit">Aggiorna password</button>
+      </form>
+    </div>
+    <div class="card">
+      <h3>Esci dal portale</h3>
+      <p class="card-sub">Chiudi la sessione su questo dispositivo.</p>
+      <button class="btn btn-ghost" data-action="logout">Esci</button>
+    </div>`;
+}
+
+/* ------------------------------- Modali ------------------------------- */
+
+function openModal(html, wide = false) {
+  $modalRoot.innerHTML = `
+    <div class="modal-backdrop" data-action="backdrop">
+      <div class="modal ${wide ? "wide" : ""}" role="dialog" aria-modal="true">${html}</div>
+    </div>`;
+  const first = $modalRoot.querySelector("input, select, textarea, button");
+  if (first) first.focus();
+}
+
+function closeModal() { $modalRoot.innerHTML = ""; }
+
+// Conferma con pulsanti (niente confirm() del browser).
+function confirmModal({ title, message, confirmLabel = "Conferma", danger = false }) {
+  return new Promise((resolve) => {
+    openModal(`
+      <h3>${esc(title)}</h3>
+      <p class="modal-sub">${esc(message)}</p>
+      <div class="btn-row">
+        <button class="btn ${danger ? "btn-red" : "btn-primary"}" id="confirm-yes">${esc(confirmLabel)}</button>
+        <button class="btn btn-ghost" id="confirm-no">Annulla</button>
+      </div>`);
+    document.getElementById("confirm-yes").addEventListener("click", () => { closeModal(); resolve(true); });
+    document.getElementById("confirm-no").addEventListener("click", () => { closeModal(); resolve(false); });
+  });
+}
+
+/* --------------------------- Form veicolo --------------------------- */
+
+// vehicle = null per nuovo veicolo.
+function openVehicleForm(vehicle = null) {
+  const isEdit = Boolean(vehicle);
+  const knownType = vehicle && VEHICLE_TYPE_LABELS[vehicle.type] ? vehicle.type : null;
+  const selectedType = vehicle ? (knownType || "altro") : "autogru";
+  const customType = vehicle && !knownType ? vehicle.type : "";
+  const selectedIcon = vehicle && VEHICLE_ICONS[vehicle.icon]
+    ? vehicle.icon
+    : defaultIconForType(selectedType === "altro" ? customType : selectedType);
+
+  const typeOptions = [
+    ...VEHICLE_TYPES.map((t) => `<option value="${t.value}" ${selectedType === t.value ? "selected" : ""}>${t.label}</option>`),
+    `<option value="altro" ${selectedType === "altro" ? "selected" : ""}>Altro (scrivi tu)</option>`,
+  ].join("");
+
+  openModal(`
+    <h3>${isEdit ? "Modifica veicolo" : "Nuovo veicolo"}</h3>
+    <p class="modal-sub">Scegli l'icona che lo rappresenta, oppure carica una foto del mezzo.</p>
+    <form id="vehicle-form" data-vehicle-id="${isEdit ? esc(vehicle.id) : ""}"
+          data-icon="${esc(selectedIcon)}" data-icon-touched="${isEdit ? "1" : ""}"
+          data-remove-photo="">
+      <div class="form-grid">
+        <div class="field">
+          <label for="vehicle-type">Tipo veicolo *</label>
+          <select class="input" id="vehicle-type" required>${typeOptions}</select>
+        </div>
+        <div class="field" id="vehicle-custom-type-wrap" ${selectedType === "altro" ? "" : "hidden"}>
+          <label for="vehicle-custom-type">Tipo personalizzato *</label>
+          <input class="input" id="vehicle-custom-type" type="text" value="${esc(customType || "")}"
+                 placeholder="Es. piattaforma aerea" />
+        </div>
+        <div class="field">
+          <label for="vehicle-name">Nome *</label>
+          <input class="input" id="vehicle-name" type="text" required
+                 value="${esc(vehicle?.name || "")}" placeholder="Es. Autogru Liebherr 100 t" />
+        </div>
+        <div class="field">
+          <label for="vehicle-brand">Marca</label>
+          <input class="input" id="vehicle-brand" type="text" value="${esc(vehicle?.brand || "")}" placeholder="Es. Liebherr" />
+        </div>
+        <div class="field">
+          <label for="vehicle-model">Modello</label>
+          <input class="input" id="vehicle-model" type="text" value="${esc(vehicle?.model || "")}" placeholder="Es. LTM 1100" />
+        </div>
+        <div class="field">
+          <label for="vehicle-plate">Targa</label>
+          <input class="input" id="vehicle-plate" type="text" value="${esc(vehicle?.plate || "")}" placeholder="Es. TI 123456" />
+        </div>
+        <div class="field">
+          <label for="vehicle-fleet">Numero di flotta</label>
+          <input class="input" id="vehicle-fleet" type="text" value="${esc(vehicle?.fleet_number || "")}" placeholder="Es. 12" />
+        </div>
+      </div>
+
+      <fieldset class="field">
+        <legend>Icona del veicolo</legend>
+        <div class="icon-picker" id="icon-picker" role="radiogroup" aria-label="Icona del veicolo">
+          ${ICON_OPTIONS.map((opt) => `
+            <button type="button" class="icon-option ${opt.value === selectedIcon ? "selected" : ""}"
+                    data-action="pick-icon" data-icon="${opt.value}" role="radio"
+                    aria-checked="${opt.value === selectedIcon}" aria-label="Icona ${opt.label}">
+              <span class="icon-art">${vehicleIconSVG(opt.value, opt.label)}</span>
+              <span class="icon-name">${opt.label}</span>
+            </button>`).join("")}
+        </div>
+        <div class="hint">L'icona segue il tipo veicolo, ma puoi cambiarla come vuoi.</div>
+      </fieldset>
+
+      <div class="field">
+        <label for="vehicle-photo">Foto del veicolo (facoltativa, sostituisce l'icona)</label>
+        <input class="input" id="vehicle-photo" type="file" accept="image/*" />
+        <div class="hint">Foto JPG/PNG, massimo 10 MB. Se carichi una foto, nel portale si vede la foto invece dell'icona.</div>
+        <div id="vehicle-photo-preview">
+          ${vehicle?.photo_path ? `<div class="photo-preview" data-photo-path="${esc(vehicle.photo_path)}"
+              data-photo-alt="Foto attuale del veicolo">${vehicleIconSVG(vehicle.icon, "Foto attuale")}</div>
+            <button type="button" class="link-btn" data-action="remove-vehicle-photo">Rimuovi foto e usa l'icona</button>` : ""}
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="vehicle-notes">Note</label>
+        <textarea class="input" id="vehicle-notes" placeholder="Note libere sul mezzo…">${esc(vehicle?.notes || "")}</textarea>
+      </div>
+
+      <div class="btn-row">
+        <button class="btn btn-primary" type="submit" id="vehicle-submit">${isEdit ? "Salva modifiche" : "Aggiungi veicolo"}</button>
+        <button class="btn btn-ghost" type="button" data-action="close-modal">Annulla</button>
+      </div>
+    </form>`, true);
+  hydratePhotos($modalRoot);
+}
+
+function selectIconInForm(icon) {
+  const form = document.getElementById("vehicle-form");
+  if (!form) return;
+  form.dataset.icon = icon;
+  form.querySelectorAll(".icon-option").forEach((btn) => {
+    const selected = btn.dataset.icon === icon;
+    btn.classList.toggle("selected", selected);
+    btn.setAttribute("aria-checked", String(selected));
+  });
+}
+
+async function saveVehicleForm(form) {
+  const sb = state.supabase;
+  const vehicleId = form.dataset.vehicleId || null;
+  const typeSelect = document.getElementById("vehicle-type").value;
+  const customType = document.getElementById("vehicle-custom-type").value.trim();
+  const type = typeSelect === "altro" ? customType : typeSelect;
+  if (!type) { toast("Scrivi il tipo di veicolo personalizzato.", "error"); return; }
+  const name = document.getElementById("vehicle-name").value.trim();
+  if (!name) { toast("Dai un nome al veicolo.", "error"); return; }
+
+  const photoFile = document.getElementById("vehicle-photo").files[0] || null;
+  if (photoFile) {
+    if (!photoFile.type.startsWith("image/")) { toast("La foto deve essere un'immagine (JPG/PNG).", "error"); return; }
+    if (photoFile.size > 10 * 1024 * 1024) { toast("Foto troppo grande: massimo 10 MB.", "error"); return; }
+  }
+
+  const payload = {
+    type,
+    name,
+    brand: document.getElementById("vehicle-brand").value.trim() || null,
+    model: document.getElementById("vehicle-model").value.trim() || null,
+    plate: document.getElementById("vehicle-plate").value.trim() || null,
+    fleet_number: document.getElementById("vehicle-fleet").value.trim() || null,
+    notes: document.getElementById("vehicle-notes").value.trim() || null,
+    icon: form.dataset.icon || defaultIconForType(type),
+  };
+
+  const submitBtn = document.getElementById("vehicle-submit");
+  submitBtn.disabled = true;
+  submitBtn.textContent = "Salvataggio…";
+  try {
+    let saved;
+    if (vehicleId) {
+      const { data, error } = await sb.from("vehicles").update(payload).eq("id", vehicleId).select().single();
+      if (error) throw error;
+      saved = data;
+    } else {
+      const { data, error } = await sb.from("vehicles")
+        .insert({ ...payload, created_by: state.profile.id }).select().single();
+      if (error) throw error;
+      saved = data;
+    }
+
+    // Foto: upload dopo aver ottenuto l'id, poi collegamento al veicolo.
+    if (photoFile) {
+      const path = `vehicles/${saved.id}/photo-${Date.now()}.${fileExtension(photoFile.name)}`;
+      await uploadToBucket(path, photoFile);
+      const oldPath = saved.photo_path;
+      const { error } = await sb.from("vehicles").update({ photo_path: path }).eq("id", saved.id);
+      if (error) {
+        await removeFromBucket(path).catch(() => {});
+        throw error;
+      }
+      if (oldPath && oldPath !== path) await removeFromBucket(oldPath).catch(() => {});
+    } else if (form.dataset.removePhoto === "1" && saved.photo_path) {
+      const oldPath = saved.photo_path;
+      const { error } = await sb.from("vehicles").update({ photo_path: null }).eq("id", saved.id);
+      if (error) throw error;
+      await removeFromBucket(oldPath).catch(() => {});
+    }
+
+    closeModal();
+    toast(vehicleId ? "Veicolo aggiornato." : "Veicolo aggiunto.", "success");
+    if (!vehicleId) { state.view = "veicolo"; state.selectedVehicleId = saved.id; }
+    await refresh();
+  } catch (error) {
+    toast(friendlyError(error), "error");
+    submitBtn.disabled = false;
+    submitBtn.textContent = vehicleId ? "Salva modifiche" : "Aggiungi veicolo";
+  }
+}
+
+/* --------------------------- Form permesso --------------------------- */
+
+// mode: "new" | "edit" | "renew". Per "renew" il form è precompilato dal
+// permesso precedente: al salvataggio nasce un nuovo permesso attivo e
+// il precedente viene archiviato nello storico.
+function openPermitForm(vehicleId, permit = null, mode = "new") {
+  const vehicle = vehicleById(vehicleId);
+  const isRenew = mode === "renew";
+  const isEdit = mode === "edit";
+  const src = permit || {};
+  const today = todayZurichISO();
+  const numVal = (v) => (v === null || v === undefined ? "" : fmtNum(v));
+
+  const titles = {
+    new: "Nuovo permesso",
+    edit: "Modifica permesso",
+    renew: "Rinnova permesso",
+  };
+  const subs = {
+    new: `Permesso speciale eccezionale per ${vehicle ? (vehicle.name || vehicleTypeLabel(vehicle.type)) : "questo veicolo"}.`,
+    edit: "Correggi i dati del permesso.",
+    renew: "Controlla i dati, inserisci la nuova scadenza (e il nuovo file se ce l'hai): " +
+           "il permesso precedente finisce nello storico archiviato.",
+  };
+
+  openModal(`
+    <h3>${titles[mode]}</h3>
+    <p class="modal-sub">${esc(subs[mode])}</p>
+    <form id="permit-form" data-mode="${mode}" data-vehicle-id="${esc(vehicleId)}"
+          data-permit-id="${permit ? esc(permit.id) : ""}">
+      <div class="form-grid">
+        <div class="field">
+          <label for="permit-name">Nome / tipo permesso *</label>
+          <input class="input" id="permit-name" type="text" required
+                 value="${esc(src.name || "")}" placeholder="Es. Permesso eccezionale cantonale" />
+        </div>
+        <div class="field">
+          <label for="permit-issuer">Ente / cantone</label>
+          <input class="input" id="permit-issuer" type="text"
+                 value="${esc(src.issuer || "")}" placeholder="Es. Cantone Ticino" />
+        </div>
+        <div class="field">
+          <label for="permit-number">Numero permesso</label>
+          <input class="input" id="permit-number" type="text" value="${esc(src.permit_number || "")}" />
+        </div>
+        <div class="field">
+          <label for="permit-issue">Data rilascio</label>
+          <input class="input" id="permit-issue" type="date"
+                 value="${esc(isRenew ? today : (src.issue_date || ""))}" />
+        </div>
+        <div class="field">
+          <label for="permit-expiry">Data scadenza *</label>
+          <input class="input" id="permit-expiry" type="date" required
+                 value="${esc(isRenew ? "" : (src.expiry_date || ""))}" />
+          ${isRenew && src.expiry_date ? `<div class="hint">Scadenza precedente: ${fmtDate(src.expiry_date)}</div>` : ""}
+        </div>
+      </div>
+
+      <fieldset class="field">
+        <legend>Deroghe autorizzate (lascia vuoto se non si applica)</legend>
+        <div class="form-grid-3 keep-3">
+          <div class="field">
+            <label for="permit-length">Lunghezza (m)</label>
+            <input class="input" id="permit-length" type="text" inputmode="decimal"
+                   value="${esc(numVal(src.length_m))}" placeholder="Es. 25,5" />
+          </div>
+          <div class="field">
+            <label for="permit-width">Larghezza (m)</label>
+            <input class="input" id="permit-width" type="text" inputmode="decimal"
+                   value="${esc(numVal(src.width_m))}" placeholder="Es. 3,0" />
+          </div>
+          <div class="field">
+            <label for="permit-height">Altezza (m)</label>
+            <input class="input" id="permit-height" type="text" inputmode="decimal"
+                   value="${esc(numVal(src.height_m))}" placeholder="Es. 4,2" />
+          </div>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label for="permit-weight">Peso totale (t)</label>
+            <input class="input" id="permit-weight" type="text" inputmode="decimal"
+                   value="${esc(numVal(src.weight_t))}" placeholder="Es. 60" />
+          </div>
+          <div class="field">
+            <label for="permit-axle">Carico assi (t)</label>
+            <input class="input" id="permit-axle" type="text" inputmode="decimal"
+                   value="${esc(numVal(src.axle_load_t))}" placeholder="Es. 12" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="permit-other">Altre deroghe</label>
+          <input class="input" id="permit-other" type="text"
+                 value="${esc(src.other_derogations || "")}"
+                 placeholder="Es. transito notturno, scorta obbligatoria…" />
+        </div>
+      </fieldset>
+
+      <div class="field">
+        <label for="permit-file">File del permesso (PDF o foto)</label>
+        <input class="input" id="permit-file" type="file" accept=".pdf,image/*" />
+        <div class="hint">${isEdit && src.file_path
+          ? `File attuale: ${esc(src.file_name || "allegato")}. Caricane uno nuovo solo per sostituirlo.`
+          : isRenew
+            ? "Carica il file del nuovo permesso (facoltativo). Il file precedente resta nello storico."
+            : "Facoltativo, massimo 20 MB. Il file resta privato: si apre solo da questo portale."}</div>
+      </div>
+
+      <div class="field">
+        <label for="permit-notes">Note</label>
+        <textarea class="input" id="permit-notes" placeholder="Note libere…">${esc(src.notes || "")}</textarea>
+      </div>
+
+      <div class="btn-row">
+        <button class="btn btn-primary" type="submit" id="permit-submit">
+          ${isRenew ? "Conferma rinnovo" : isEdit ? "Salva modifiche" : "Aggiungi permesso"}
+        </button>
+        <button class="btn btn-ghost" type="button" data-action="close-modal">Annulla</button>
+      </div>
+    </form>`, true);
+}
+
+// Legge un campo numerico con virgola decimale: "" -> null, errore -> NaN.
+function readNumberField(id) {
+  const raw = document.getElementById(id).value.trim().replace(/\s/g, "").replace(",", ".");
+  if (!raw) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : NaN;
+}
+
+async function savePermitForm(form) {
+  const sb = state.supabase;
+  const mode = form.dataset.mode;
+  const vehicleId = form.dataset.vehicleId;
+  const permitId = form.dataset.permitId || null;
+
+  const name = document.getElementById("permit-name").value.trim();
+  const expiry = document.getElementById("permit-expiry").value;
+  const issue = document.getElementById("permit-issue").value || null;
+  if (!name) { toast("Dai un nome al permesso.", "error"); return; }
+  if (!parseCivilDate(expiry)) { toast("Inserisci la data di scadenza del permesso.", "error"); return; }
+  if (issue && issue > expiry) { toast("La data di rilascio è dopo la scadenza: controlla le date.", "error"); return; }
+
+  const numbers = {
+    length_m: readNumberField("permit-length"),
+    width_m: readNumberField("permit-width"),
+    height_m: readNumberField("permit-height"),
+    weight_t: readNumberField("permit-weight"),
+    axle_load_t: readNumberField("permit-axle"),
+  };
+  if (Object.values(numbers).some((n) => Number.isNaN(n))) {
+    toast("Controlla le deroghe numeriche: usa numeri come 25,5 (virgola per i decimali).", "error");
+    return;
+  }
+
+  const file = document.getElementById("permit-file").files[0] || null;
+  if (file) {
+    const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+    if (!isPdf && !file.type.startsWith("image/")) {
+      toast("Il file del permesso deve essere un PDF o una foto.", "error"); return;
+    }
+    if (file.size > 20 * 1024 * 1024) { toast("File troppo grande: massimo 20 MB.", "error"); return; }
+  }
+
+  const payload = {
+    vehicle_id: vehicleId,
+    name,
+    issuer: document.getElementById("permit-issuer").value.trim() || null,
+    permit_number: document.getElementById("permit-number").value.trim() || null,
+    issue_date: issue,
+    expiry_date: expiry,
+    ...numbers,
+    other_derogations: document.getElementById("permit-other").value.trim() || null,
+    notes: document.getElementById("permit-notes").value.trim() || null,
+  };
+
+  const submitBtn = document.getElementById("permit-submit");
+  const originalLabel = submitBtn.textContent;
+  submitBtn.disabled = true;
+  submitBtn.textContent = "Salvataggio…";
+
+  let uploadedPath = null;
+  try {
+    if (file) {
+      uploadedPath = `vehicles/${vehicleId}/permits/${Date.now()}-${sanitizeFileName(file.name)}`;
+      await uploadToBucket(uploadedPath, file);
+      payload.file_path = uploadedPath;
+      payload.file_name = file.name;
+    }
+
+    if (mode === "edit") {
+      const previous = state.permits.find((p) => p.id === permitId);
+      const { error } = await sb.from("permits").update(payload).eq("id", permitId);
+      if (error) throw error;
+      if (uploadedPath && previous?.file_path && previous.file_path !== uploadedPath) {
+        await removeFromBucket(previous.file_path).catch(() => {});
+      }
+      toast("Permesso aggiornato.", "success");
+    } else {
+      // Nuovo permesso (anche rinnovo): prima si crea il nuovo attivo,
+      // poi — solo nel rinnovo — si archivia il precedente.
+      const { error } = await sb.from("permits")
+        .insert({ ...payload, status: "active", created_by: state.profile.id });
+      if (error) throw error;
+      if (mode === "renew" && permitId) {
+        const { error: archiveError } = await sb.from("permits")
+          .update({ status: "archived", archived_at: new Date().toISOString() })
+          .eq("id", permitId);
+        if (archiveError) {
+          toast("Nuovo permesso creato, ma non sono riuscito ad archiviare il precedente: " +
+                friendlyError(archiveError), "error");
+        } else {
+          toast("Permesso rinnovato: il precedente è nello storico.", "success");
+        }
+      } else {
+        toast("Permesso aggiunto.", "success");
+      }
+    }
+    closeModal();
+    await refresh();
+  } catch (error) {
+    if (uploadedPath) await removeFromBucket(uploadedPath).catch(() => {});
+    toast(friendlyError(error), "error");
+    submitBtn.disabled = false;
+    submitBtn.textContent = originalLabel;
+  }
+}
+
+/* ------------------------------ Azioni ------------------------------ */
+
+// Apre il file del permesso con URL firmata valida 60 secondi.
+// La finestra si apre subito (click utente) per non essere bloccata
+// dal browser, poi viene indirizzata all'URL firmata.
+async function openPermitFile(permitId) {
+  const permit = state.permits.find((p) => p.id === permitId);
+  if (!permit || !permit.file_path) { toast("Nessun file allegato a questo permesso.", "error"); return; }
+  const win = window.open("", "_blank");
+  if (win) win.opener = null;
+  const { data, error } = await state.supabase.storage
+    .from(STORAGE_BUCKET).createSignedUrl(permit.file_path, 60);
+  if (error || !data) {
+    if (win) win.close();
+    toast("Non riesco ad aprire il file: " + friendlyError(error), "error");
+    return;
+  }
+  if (win) win.location.href = data.signedUrl;
+  else window.location.href = data.signedUrl;
+}
+
+async function deletePermit(permitId) {
+  const permit = state.permits.find((p) => p.id === permitId);
+  if (!permit) return;
+  const ok = await confirmModal({
+    title: "Eliminare il permesso?",
+    message: `«${permit.name || "Permesso"}» (scadenza ${fmtDate(permit.expiry_date)}) verrà eliminato ` +
+             `definitivamente${permit.file_path ? ", insieme al suo file" : ""}. ` +
+             `Se è stato rinnovato, meglio tenerlo nello storico archiviato.`,
+    confirmLabel: "Elimina definitivamente",
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    const { error } = await state.supabase.from("permits").delete().eq("id", permitId);
+    if (error) throw error;
+    if (permit.file_path) {
+      await removeFromBucket(permit.file_path).catch(() => {
+        toast("Permesso eliminato, ma il file non è stato rimosso dall'archivio.", "error");
+      });
+    }
+    toast("Permesso eliminato.", "success");
+    await refresh();
+  } catch (error) {
+    toast(friendlyError(error), "error");
+  }
+}
+
+async function setVehicleArchived(vehicleId, archived) {
+  const vehicle = vehicleById(vehicleId);
+  if (!vehicle) return;
+  if (archived) {
+    const ok = await confirmModal({
+      title: "Archiviare il veicolo?",
+      message: `«${vehicle.name || vehicleTypeLabel(vehicle.type)}» sparisce dall'elenco e dalla panoramica ` +
+               `(i suoi permessi non contano più nelle scadenze). Puoi ripristinarlo in qualsiasi momento.`,
+      confirmLabel: "Archivia veicolo",
+    });
+    if (!ok) return;
+  }
+  try {
+    const { error } = await state.supabase.from("vehicles")
+      .update({ is_archived: archived }).eq("id", vehicleId);
+    if (error) throw error;
+    toast(archived ? "Veicolo archiviato." : "Veicolo ripristinato.", "success");
+    await refresh();
+  } catch (error) {
+    toast(friendlyError(error), "error");
+  }
+}
+
+async function saveNotificationSettings(form) {
+  const enabled = document.getElementById("notif-enabled").checked;
+  const warningRaw = document.getElementById("notif-warning-days").value.trim();
+  const thresholdRaw = document.getElementById("notif-orange-threshold").value.trim();
+  const recipientsRaw = document.getElementById("notif-recipients").value;
+
+  const warningDays = [...new Set(
+    warningRaw.split(/[,\s;]+/).filter(Boolean).map((v) => Number(v))
+  )].sort((a, b) => b - a);
+  if (!warningDays.length || warningDays.some((n) => !Number.isInteger(n) || n < 0 || n > 365)) {
+    toast("Preavvisi non validi: scrivi giorni interi separati da virgola, es. 30, 14, 7, 3.", "error");
+    return;
+  }
+  const threshold = Number(thresholdRaw);
+  if (!Number.isInteger(threshold) || threshold < 0 || threshold > 365) {
+    toast("La soglia arancione deve essere un numero di giorni tra 0 e 365.", "error");
+    return;
+  }
+  const recipients = [...new Set(
+    recipientsRaw.split(/[\n,;]+/).map((v) => v.trim().toLowerCase()).filter(Boolean)
+  )];
+  const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const invalid = recipients.filter((r) => !emailOk.test(r));
+  if (invalid.length) {
+    toast(`Email non valida: ${invalid[0]}`, "error");
+    return;
+  }
+  if (enabled && !recipients.length) {
+    toast("Con le notifiche attive serve almeno un'email destinataria.", "error");
+    return;
+  }
+
+  const submitBtn = form.querySelector('[type="submit"]');
+  submitBtn.disabled = true;
+  try {
+    const { data, error } = await state.supabase.from("notification_settings")
+      .upsert({
+        id: 1,
+        enabled,
+        warning_days: warningDays,
+        recipients,
+        orange_threshold_days: threshold,
+      })
+      .select().single();
+    if (error) throw error;
+    state.settings = { ...state.settings, ...data };
+    toast("Impostazioni notifiche salvate.", "success");
+    renderApp();
+  } catch (error) {
+    toast(friendlyError(error), "error");
+    submitBtn.disabled = false;
+  }
+}
+
+async function inviteUser(form) {
+  const fullName = document.getElementById("invite-name").value.trim();
+  const email = document.getElementById("invite-email").value.trim().toLowerCase();
+  const role = document.getElementById("invite-role").value;
+  const resultBox = document.getElementById("invite-result");
+  const submitBtn = document.getElementById("invite-submit");
+  if (!fullName || !email) { toast("Scrivi nome ed email della persona da invitare.", "error"); return; }
+
+  submitBtn.disabled = true;
+  submitBtn.textContent = "Invio invito…";
+  resultBox.innerHTML = "";
+  try {
+    const { data, error } = await state.supabase.functions.invoke("invite-user", {
+      body: { email, full_name: fullName, role },
+    });
+    if (error) throw new Error(await inviteErrorMessage(error));
+    if (data && data.error) throw new Error(data.error);
+    resultBox.innerHTML = `<div class="form-ok">Invito inviato a ${esc(email)} (${esc(roleLabel(role))}).
+      La persona riceve un'email e imposta la sua password dal link.</div>`;
+    toast(`Invito inviato a ${email}.`, "success");
+    form.reset();
+    await loadData();
+    renderApp();
+    // Ripristina il messaggio di conferma dopo il re-render.
+    const box = document.getElementById("invite-result");
+    if (box) box.innerHTML = resultBox.innerHTML;
+  } catch (error) {
+    resultBox.innerHTML = `<div class="form-error" role="alert">${esc(friendlyError(error))}</div>`;
+  } finally {
+    const btn = document.getElementById("invite-submit");
+    if (btn) { btn.disabled = false; btn.textContent = "Invia invito"; }
+  }
+}
+
+// Messaggio chiaro se la Edge Function invite-user non è ancora deployata.
+async function inviteErrorMessage(error) {
+  let detail = "";
+  try {
+    if (error.context && typeof error.context.json === "function") {
+      const body = await error.context.clone().json();
+      detail = body.error || body.message || "";
+    }
+  } catch { /* corpo non JSON: si usa il messaggio generico */ }
+  const msg = detail || error.message || "";
+  if (/not found|404|function.*not/i.test(msg)) {
+    return "La funzione di invito (Edge Function «invite-user») non è ancora attiva su Supabase: " +
+           "va deployata prima di poter invitare persone dal portale.";
+  }
+  return msg || "Invito non riuscito.";
+}
+
+function activeAdminCount() {
+  return state.profiles.filter((p) => p.role === "admin" && p.is_active).length;
+}
+
+async function changeProfileRole(profileId, newRole, selectEl) {
+  const profile = state.profiles.find((p) => p.id === profileId);
+  if (!profile || profile.role === newRole) return;
+  const isSelf = state.profile && profile.id === state.profile.id;
+  // Protezione: l'ultimo amministratore attivo non può declassarsi,
+  // altrimenti nessuno potrebbe più gestire il portale.
+  if (isSelf && newRole !== "admin" && activeAdminCount() <= 1) {
+    toast("Sei l'unico amministratore: non puoi toglierti il ruolo, altrimenti nessuno gestisce più il portale.", "error");
+    if (selectEl) selectEl.value = profile.role;
+    return;
+  }
+  const ok = await confirmModal({
+    title: "Cambiare ruolo?",
+    message: `${profile.full_name || profile.email} diventerà «${roleLabel(newRole)}».` +
+             (isSelf && newRole !== "admin" ? " Attenzione: stai declassando te stesso." : ""),
+    confirmLabel: "Cambia ruolo",
+  });
+  if (!ok) { if (selectEl) selectEl.value = profile.role; return; }
+  try {
+    const { error } = await state.supabase.from("profiles")
+      .update({ role: newRole }).eq("id", profileId);
+    if (error) throw error;
+    toast("Ruolo aggiornato.", "success");
+    await refresh();
+  } catch (error) {
+    toast(friendlyError(error), "error");
+    if (selectEl) selectEl.value = profile.role;
+  }
+}
+
+async function setProfileActive(profileId, isActive) {
+  const profile = state.profiles.find((p) => p.id === profileId);
+  if (!profile) return;
+  const isSelf = state.profile && profile.id === state.profile.id;
+  if (!isActive && isSelf) {
+    toast("Non puoi disattivare il tuo stesso account.", "error");
+    return;
+  }
+  if (!isActive && profile.role === "admin" && activeAdminCount() <= 1) {
+    toast("È l'unico amministratore attivo: non può essere disattivato.", "error");
+    return;
+  }
+  if (!isActive) {
+    const ok = await confirmModal({
+      title: "Disattivare l'accesso?",
+      message: `${profile.full_name || profile.email} non potrà più entrare nel portale. ` +
+               `Puoi riattivarlo in qualsiasi momento.`,
+      confirmLabel: "Disattiva accesso",
+      danger: true,
+    });
+    if (!ok) return;
+  }
+  try {
+    const { error } = await state.supabase.from("profiles")
+      .update({ is_active: isActive }).eq("id", profileId);
+    if (error) throw error;
+    toast(isActive ? "Accesso riattivato." : "Accesso disattivato.", "success");
+    await refresh();
+  } catch (error) {
+    toast(friendlyError(error), "error");
+  }
+}
+
+/* --------------------------- Eventi globali --------------------------- */
+
+if (typeof document !== "undefined") {
+  document.addEventListener("click", async (event) => {
+    const el = event.target.closest("[data-action]");
+    if (!el) return;
+    const action = el.dataset.action;
+
+    switch (action) {
+      case "reload":
+        window.location.reload();
+        break;
+      case "goto":
+        state.view = el.dataset.view;
+        renderApp();
+        window.scrollTo({ top: 0 });
+        break;
+      case "open-vehicle":
+        state.selectedVehicleId = el.dataset.id;
+        state.view = "veicolo";
+        renderApp();
+        window.scrollTo({ top: 0 });
+        break;
+      case "panoramica-filter":
+        state.panoramicaFilter = el.dataset.filter;
+        renderApp();
+        break;
+      case "logout":
+        await state.supabase.auth.signOut();
+        state.profile = null;
+        state.session = null;
+        state.authMode = "login";
+        renderLogin("", "Sei uscito dal portale. A presto!");
+        break;
+      case "forgot-password":
+        state.authMode = "forgot";
+        renderLogin();
+        break;
+      case "back-to-login":
+        state.authMode = "login";
+        renderLogin();
+        break;
+      case "close-modal":
+        closeModal();
+        break;
+      case "backdrop":
+        if (event.target === el) closeModal();
+        break;
+      case "new-vehicle":
+        if (isAdmin()) openVehicleForm(null);
+        break;
+      case "edit-vehicle": {
+        const vehicle = vehicleById(el.dataset.id);
+        if (isAdmin() && vehicle) openVehicleForm(vehicle);
+        break;
+      }
+      case "archive-vehicle":
+        if (isAdmin()) await setVehicleArchived(el.dataset.id, true);
+        break;
+      case "restore-vehicle":
+        if (isAdmin()) await setVehicleArchived(el.dataset.id, false);
+        break;
+      case "pick-icon": {
+        selectIconInForm(el.dataset.icon);
+        const form = document.getElementById("vehicle-form");
+        if (form) form.dataset.iconTouched = "1";
+        break;
+      }
+      case "remove-vehicle-photo": {
+        const form = document.getElementById("vehicle-form");
+        if (form) form.dataset.removePhoto = "1";
+        const preview = document.getElementById("vehicle-photo-preview");
+        if (preview) preview.innerHTML = `<div class="hint">La foto verrà rimossa al salvataggio: si vedrà l'icona scelta.</div>`;
+        break;
+      }
+      case "new-permit":
+        if (isAdmin()) openPermitForm(el.dataset.id, null, "new");
+        break;
+      case "edit-permit": {
+        const permit = state.permits.find((p) => p.id === el.dataset.id);
+        if (isAdmin() && permit) openPermitForm(permit.vehicle_id, permit, "edit");
+        break;
+      }
+      case "renew-permit": {
+        const permit = state.permits.find((p) => p.id === el.dataset.id);
+        if (isAdmin() && permit) openPermitForm(permit.vehicle_id, permit, "renew");
+        break;
+      }
+      case "delete-permit":
+        if (isAdmin()) await deletePermit(el.dataset.id);
+        break;
+      case "open-permit-file":
+        await openPermitFile(el.dataset.id);
+        break;
+      case "deactivate-profile":
+        if (isAdmin()) await setProfileActive(el.dataset.id, false);
+        break;
+      case "activate-profile":
+        if (isAdmin()) await setProfileActive(el.dataset.id, true);
+        break;
+    }
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && $modalRoot.innerHTML) closeModal();
+  });
+
+  // Ricerca/filtri veicoli e anteprima foto: aggiornamenti senza re-render
+  // completo, così la ricerca non perde il focus mentre si scrive.
+  document.addEventListener("input", (event) => {
+    if (event.target.id === "vehicle-search") {
+      state.vehicleSearch = event.target.value;
+      refreshVehicleResults();
+    }
+  });
+
+  document.addEventListener("change", async (event) => {
+    const el = event.target;
+    if (el.id === "vehicle-type-filter") {
+      state.vehicleTypeFilter = el.value;
+      refreshVehicleResults();
+    } else if (el.id === "vehicle-status-filter") {
+      state.vehicleStatusFilter = el.value;
+      refreshVehicleResults();
+    } else if (el.id === "show-archived") {
+      state.showArchivedVehicles = el.checked;
+      refreshVehicleResults();
+    } else if (el.id === "vehicle-type") {
+      const wrap = document.getElementById("vehicle-custom-type-wrap");
+      if (wrap) wrap.hidden = el.value !== "altro";
+      const form = document.getElementById("vehicle-form");
+      // L'icona segue il tipo, finché l'admin non la sceglie a mano.
+      if (form && form.dataset.iconTouched !== "1") {
+        selectIconInForm(defaultIconForType(el.value));
+      }
+      if (el.value === "altro") {
+        const custom = document.getElementById("vehicle-custom-type");
+        if (custom) custom.focus();
+      }
+    } else if (el.id === "vehicle-photo") {
+      const file = el.files[0];
+      const preview = document.getElementById("vehicle-photo-preview");
+      const form = document.getElementById("vehicle-form");
+      if (file && preview) {
+        if (form) form.dataset.removePhoto = "";
+        preview.innerHTML = `<div class="photo-preview"><img alt="Anteprima foto veicolo" src="${URL.createObjectURL(file)}" /></div>
+          <div class="hint">Anteprima: la foto sostituirà l'icona dopo il salvataggio.</div>`;
+      }
+    } else if (el.dataset && el.dataset.profileRole) {
+      if (isAdmin()) await changeProfileRole(el.dataset.profileRole, el.value, el);
+    }
+  });
+
+  document.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.target;
+    const sb = state.supabase;
+
+    if (form.id === "login-form") {
+      const email = document.getElementById("login-email").value.trim().toLowerCase();
+      const password = document.getElementById("login-password").value;
+      const { error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) renderLogin(friendlyError(error));
+      // In caso di successo interviene onAuthStateChange -> loadAndRender.
+    } else if (form.id === "forgot-form") {
+      const email = document.getElementById("forgot-email").value.trim().toLowerCase();
+      const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: siteUrl() });
+      if (error) renderForgotPassword(friendlyError(error));
+      else {
+        state.authMode = "login";
+        renderLogin("", `Se l'email ${email} ha un account, riceverai un link per scegliere una nuova password. Controlla anche lo spam.`);
+      }
+    } else if (form.id === "set-password-form") {
+      const p1 = document.getElementById("new-password").value;
+      const p2 = document.getElementById("new-password-2").value;
+      if (p1 !== p2) { renderSetPassword("Le due password non coincidono: riprova."); return; }
+      const { error } = await sb.auth.updateUser({ password: p1 });
+      if (error) { renderSetPassword(friendlyError(error)); return; }
+      state.needsPasswordSetup = false;
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      toast("Password impostata. Benvenuto!", "success");
+      await loadAndRender();
+    } else if (form.id === "change-password-form") {
+      const p1 = document.getElementById("change-password").value;
+      const p2 = document.getElementById("change-password-2").value;
+      if (p1 !== p2) { toast("Le due password non coincidono: riprova.", "error"); return; }
+      const { error } = await sb.auth.updateUser({ password: p1 });
+      if (error) toast(friendlyError(error), "error");
+      else { toast("Password aggiornata.", "success"); form.reset(); }
+    } else if (form.id === "vehicle-form") {
+      if (isAdmin()) await saveVehicleForm(form);
+    } else if (form.id === "permit-form") {
+      if (isAdmin()) await savePermitForm(form);
+    } else if (form.id === "notification-settings-form") {
+      if (isAdmin()) await saveNotificationSettings(form);
+    } else if (form.id === "invite-form") {
+      if (isAdmin()) await inviteUser(form);
+    }
+  });
+
+  init().catch((error) => renderFatal(friendlyError(error)));
+}
