@@ -318,10 +318,16 @@ function parsePermitText(rawText) {
 
   /* ---- Tipo veicolo, marca, modello ---- */
   const typeRules = [
-    [/semirimorchio|sattelanhänger|sattelanhanger|semi-remorque/i, "semirimorchio"],
-    [/autogru|autogrù|mobilkran|fahrzeugkran|grue mobile/i, "autogru"],
+    // Autogru PRIMA di rimorchio/semirimorchio: sul documento è spesso
+    // «macchina semovente» e nel testo compare anche «rimorchio» generico,
+    // che altrimenti vinceva e categorizzava le autogru come rimorchi.
+    [/auto[-\s]?gru|autogrù|gru\s+(?:semovente|mobile)|(?:macchina|veicolo|mezzo)\s+semovente|kranwagen|mobilkran|fahrzeugkran|autokran|grue\s+(?:mobile|automotrice)/i, "autogru"],
     [/sollevatore|carrello elevatore|gabelstapler|chariot élévateur/i, "sollevatore"],
     [/escavatore|bagger|pelleteuse/i, "escavatore"],
+    // «semovente» da solo (OCR può perdere «macchina»): dopo sollevatore/
+    // escavatore espliciti, prima di rimorchio/semirimorchio generici.
+    [/semovente/i, "autogru"],
+    [/semirimorchio|sattelanhänger|sattelanhanger|semi-remorque/i, "semirimorchio"],
     [/rimorchio|anhänger|anhanger|remorque/i, "rimorchio"],
     [/autocarro|lastwagen|camion/i, "autocarro"],
     [/furgone|lieferwagen|fourgon/i, "furgone"],
