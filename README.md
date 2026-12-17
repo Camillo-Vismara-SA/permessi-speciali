@@ -33,6 +33,15 @@ saltati ed errori; le righe con errore si possono riprovare senza
 duplicare quelle già riuscite. Le scansioni possono richiedere circa
 mezzo minuto l'una: con tanti file lascia la finestra aperta.
 
+**Protezione anti-perdita-lavoro:** cliccare fuori da una finestra di
+modifica non chiude mai niente. Annulla/Esc (o cambiare sezione) con
+dati non salvati — veicolo, permesso, rinnovo, lettura singola o
+multipla, impostazioni, inviti — chiede prima «Chiudere senza
+salvare?». I dati letti nel caricamento multiplo vengono anche salvati
+come **bozza sul dispositivo** (senza i file): riaprendo «Carica tanti
+permessi insieme» puoi riprendere il controllo e riselezionare i file
+originali per riagganciarli.
+
 > Se il portale era già attivo con due ruoli, per attivare il Gestore
 > esegui una volta `supabase/migrazione-gestore.sql` in SQL Editor e
 > redeploya la Edge Function `invite-user` con il codice aggiornato.

@@ -93,7 +93,7 @@ function permitStatus(expiry, threshold = DEFAULT_ORANGE_THRESHOLD, today) {
 // Esportazione per i test Node (nel browser `module` non esiste).
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { daysUntil, permitStatus, todayZurichISO, parseCivilDate, parsePermitText,
-    bulkPlateKey, classifyBulkRows, bulkSummary };
+    bulkPlateKey, classifyBulkRows, bulkSummary, serializeBulkDraft, deserializeBulkDraft, matchBulkFiles };
 }
 /* ============================================================================
    Lettura automatica GRATUITA dei permessi (OCR nel browser).
@@ -422,6 +422,71 @@ function bulkRowVehicleName(row) {
   const fromFile = String((row && row.fileName) || "")
     .replace(/\.[a-z0-9]{2,5}$/i, "").replace(/[_-]+/g, " ").trim();
   return fromFile || "";
+}
+
+// Bozza del caricamento multiplo salvata sul dispositivo (solo dati
+// letti, MAI i file): se la finestra si chiude o la pagina si ricarica,
+// riaprendo si riprende il controllo e si riselezionano i file originali.
+function serializeBulkDraft(rows, savedAt) {
+  const pending = (rows || []).filter((r) => r && !r.saved);
+  if (!pending.length) return null;
+  return {
+    version: 1,
+    savedAt: savedAt || new Date().toISOString(),
+    rows: pending.map((r) => ({
+      fileName: r.fileName || (r.file && r.file.name) || "permesso",
+      fileSize: r.file ? r.file.size : (r.fileSize || null),
+      fields: { ...(r.fields || {}) },
+      found: Array.isArray(r.found) ? [...r.found] : [],
+      readError: r.readError || "",
+      // L'errore "file da riselezionare" non va salvato: al ripristino
+      // viene rimesso finché il file non è riagganciato.
+      fileError: r.fileMissing ? "" : (r.fileError || ""),
+      included: r.included !== false,
+      saveError: r.saveError || "",
+    })),
+  };
+}
+
+function deserializeBulkDraft(draft) {
+  if (!draft || draft.version !== 1 || !Array.isArray(draft.rows)) return null;
+  const rows = draft.rows.filter((r) => r && typeof r === "object").map((r) => ({
+    file: null,
+    fileName: String(r.fileName || "permesso"),
+    fileSize: r.fileSize || null,
+    fields: { ...(r.fields || {}) },
+    found: Array.isArray(r.found) ? r.found : [],
+    readError: r.readError || "",
+    fileError: r.fileError || "File originale da riselezionare per poter salvare",
+    fileMissing: !r.fileError,
+    included: r.included !== false,
+    saved: false,
+    saveError: r.saveError || "",
+    savedVehicleId: null, savedPermitId: null,
+    createdVehicle: false, attachKind: "", uploadedPath: null,
+  }));
+  return rows.length ? rows : null;
+}
+
+// Riaggancia i file riselezionati alle righe della bozza, per nome
+// (e dimensione se nota). Restituisce quante righe hanno ritrovato il file.
+function matchBulkFiles(rows, files) {
+  const pool = Array.from(files || []);
+  let matched = 0;
+  for (const row of rows || []) {
+    if (!row || row.saved || row.file) continue;
+    let idx = pool.findIndex((f) => f.name === row.fileName
+      && (!row.fileSize || f.size === row.fileSize));
+    if (idx < 0) idx = pool.findIndex((f) => f.name === row.fileName);
+    if (idx < 0) continue;
+    const [file] = pool.splice(idx, 1);
+    row.file = file;
+    row.fileSize = file.size;
+    row.fileMissing = false;
+    if (/riselezionare/i.test(row.fileError || "")) row.fileError = "";
+    matched += 1;
+  }
+  return matched;
 }
 
 // rows: [{ fileName, fields, included?, readError?, fileError?, saved? }]
@@ -1209,6 +1274,17 @@ function expiredCount() {
 }
 
 function renderApp() {
+  const preserved = {};
+  if (pageFormDirty && typeof document !== "undefined") {
+    document.querySelectorAll(
+      "#notification-settings-form input, #notification-settings-form textarea, " +
+      "#notification-settings-form select, #invite-form input, #invite-form select")
+      .forEach((el) => {
+        if (el.id && el.type !== "password") {
+          preserved[el.id] = el.type === "checkbox" ? el.checked : el.value;
+        }
+      });
+  }
   const me = state.profile;
   const tabs = [
     ["panoramica", "📋 Panoramica"],
@@ -1247,6 +1323,12 @@ function renderApp() {
     <main class="page">${renderView()}</main>
     ${copyrightFooter()}`;
   hydratePhotos($app);
+  for (const [id, value] of Object.entries(preserved)) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    if (el.type === "checkbox") el.checked = Boolean(value);
+    else el.value = value;
+  }
 }
 
 function renderView() {
@@ -1755,8 +1837,25 @@ function viewProfile() {
 
 /* ------------------------------- Modali ------------------------------- */
 
-function openModal(html, wide = false) {
+// Protezione anti-perdita-lavoro: il click fuori dalla finestra NON
+// chiude mai niente. Annulla/Esc con dati non salvati chiedono conferma
+// esplicita (finestra sopra, senza distruggere il modulo sotto).
+let modalGuard = null;   // { message, onDiscard } oppure { message, onlyIfDirty }
+let modalDirty = false;
+// Moduli in pagina (Impostazioni notifiche, Invita persona, Cambia
+// password): se compilati e non salvati, cambiare sezione chiede conferma.
+let pageFormDirty = "";
+const PAGE_FORM_LABELS = {
+  "notification-settings-form": "le impostazioni delle notifiche",
+  "invite-form": "l'invito che stai compilando",
+  "change-password-form": "il cambio password",
+};
+let confirmOverlayResolve = null;
+
+function openModal(html, wide = false, guard = null) {
   const cls = wide === true ? "wide" : (typeof wide === "string" ? wide : "");
+  modalGuard = guard;
+  modalDirty = false;
   $modalRoot.innerHTML = `
     <div class="modal-backdrop" data-action="backdrop">
       <div class="modal ${cls}" role="dialog" aria-modal="true">${html}</div>
@@ -1765,20 +1864,87 @@ function openModal(html, wide = false) {
   if (first) first.focus();
 }
 
-// Mentre il caricamento multiplo legge o salva, la finestra non si chiude
-// per sbaglio (si può annullare la lettura con il suo pulsante).
+// Mentre lettura/salvataggio sono in corso, la finestra non si chiude
+// per sbaglio (la lettura multipla si annulla col suo pulsante).
 let bulkBusy = false;
+let scanBusy = false;
+
+function modalBusyMessage() {
+  if (bulkBusy) return "Aspetta: lettura o salvataggio in corso. La finestra resta aperta; puoi annullare la lettura con il pulsante nella finestra.";
+  if (scanBusy) return "Aspetta: lettura del permesso in corso. La finestra resta aperta finché non finisce.";
+  return "";
+}
+
+function modalGuardMessage() {
+  if (!modalGuard) return "";
+  if (modalGuard.onlyIfDirty && !modalDirty) return "";
+  return typeof modalGuard.message === "function"
+    ? modalGuard.message() : (modalGuard.message || "");
+}
+
+// Chiusura programmatica (dopo un salvataggio riuscito o una conferma):
+// salta la guardia, ma non interrompe lettura/salvataggio in corso.
 function closeModal() {
-  if (bulkBusy) {
-    toast("Aspetta: lettura o salvataggio in corso. Puoi annullare la lettura con il pulsante nella finestra.", "error");
-    return;
-  }
+  const busy = modalBusyMessage();
+  if (busy) { toast(busy, "error"); return; }
+  modalGuard = null;
+  modalDirty = false;
   $modalRoot.innerHTML = "";
 }
 
+// Conferma sopra la finestra attuale: il modulo sotto resta intatto.
+function askDiscardConfirm(message) {
+  return new Promise((resolve) => {
+    confirmOverlayResolve = resolve;
+    const overlay = document.createElement("div");
+    overlay.className = "modal-backdrop confirm-backdrop";
+    overlay.id = "confirm-overlay";
+    overlay.innerHTML = `
+      <div class="modal" role="alertdialog" aria-modal="true">
+        <h3>Chiudere senza salvare?</h3>
+        <p class="modal-sub">${esc(message)}</p>
+        <div class="btn-row">
+          <button class="btn btn-primary" type="button" id="discard-stay">No, resta qui</button>
+          <button class="btn btn-red" type="button" id="discard-close">Sì, chiudi senza salvare</button>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+    const done = (value) => {
+      overlay.remove();
+      confirmOverlayResolve = null;
+      resolve(value);
+    };
+    overlay.querySelector("#discard-stay").addEventListener("click", () => done(false));
+    overlay.querySelector("#discard-close").addEventListener("click", () => done(true));
+    // Click fuori dalla conferma = resta qui, mai chiusura a sorpresa.
+    overlay.addEventListener("click", (event) => {
+      if (event.target === overlay) done(false);
+    });
+    overlay.querySelector("#discard-stay").focus();
+  });
+}
+
+// Chiusura richiesta dall'utente (Annulla, Esc): con dati non salvati
+// chiede prima conferma esplicita.
+async function requestCloseModal() {
+  if (confirmOverlayResolve) return;
+  if (!$modalRoot.innerHTML) return;
+  const busy = modalBusyMessage();
+  if (busy) { toast(busy, "error"); return; }
+  const message = modalGuardMessage();
+  if (message) {
+    const discard = await askDiscardConfirm(message);
+    if (!discard) return;
+    if (modalGuard && modalGuard.onDiscard) modalGuard.onDiscard();
+  }
+  closeModal();
+}
+
 // Conferma con pulsanti (niente confirm() del browser).
+let confirmModalResolve = null;
 function confirmModal({ title, message, confirmLabel = "Conferma", danger = false }) {
   return new Promise((resolve) => {
+    confirmModalResolve = (value) => { confirmModalResolve = null; resolve(value); };
     openModal(`
       <h3>${esc(title)}</h3>
       <p class="modal-sub">${esc(message)}</p>
@@ -1786,8 +1952,8 @@ function confirmModal({ title, message, confirmLabel = "Conferma", danger = fals
         <button class="btn ${danger ? "btn-red" : "btn-primary"}" id="confirm-yes">${esc(confirmLabel)}</button>
         <button class="btn btn-ghost" id="confirm-no">Annulla</button>
       </div>`);
-    document.getElementById("confirm-yes").addEventListener("click", () => { closeModal(); resolve(true); });
-    document.getElementById("confirm-no").addEventListener("click", () => { closeModal(); resolve(false); });
+    document.getElementById("confirm-yes").addEventListener("click", () => { closeModal(); confirmModalResolve(true); });
+    document.getElementById("confirm-no").addEventListener("click", () => { closeModal(); confirmModalResolve(false); });
   });
 }
 
@@ -1881,7 +2047,7 @@ function openVehicleForm(vehicle = null) {
         <button class="btn btn-primary" type="submit" id="vehicle-submit">${isEdit ? "Salva modifiche" : "Aggiungi veicolo"}</button>
         <button class="btn btn-ghost" type="button" data-action="close-modal">Annulla</button>
       </div>
-    </form>`, true);
+    </form>`, true, { onlyIfDirty: true, message: "Hai modificato i dati del veicolo e non li hai salvati: chiudendo andranno persi." });
   hydratePhotos($modalRoot);
 }
 
@@ -2086,7 +2252,7 @@ function openPermitForm(vehicleId, permit = null, mode = "new") {
         </button>
         <button class="btn btn-ghost" type="button" data-action="close-modal">Annulla</button>
       </div>
-    </form>`, true);
+    </form>`, true, { onlyIfDirty: true, message: "Hai modificato i dati del permesso e non li hai salvati: chiudendo andranno persi." });
 }
 
 // Legge un campo numerico con virgola decimale: "" -> null, errore -> NaN.
@@ -2341,6 +2507,7 @@ async function handleScanFile(file) {
     toast("Il file deve essere un PDF o una foto.", "error");
     return;
   }
+  scanBusy = true;
   const progressWrap = document.getElementById("scan-progress");
   const bar = document.getElementById("scan-progress-bar");
   const label = document.getElementById("scan-progress-label");
@@ -2353,10 +2520,12 @@ async function handleScanFile(file) {
   };
   try {
     const text = await readPermitFileText(file, onProgress);
+    scanBusy = false;
     const result = parsePermitText(text);
     pendingScan = { ...pendingScan, file, result };
     openScanConfirmForm();
   } catch (error) {
+    scanBusy = false;
     // Lettura fallita: si prosegue a mano, con il file già allegato.
     pendingScan = { ...pendingScan, file, result: parsePermitText("") };
     if (errorBox) {
@@ -2521,7 +2690,7 @@ function openScanConfirmForm() {
         <button class="btn btn-primary" type="submit" id="scan-submit">Salva veicolo e permesso</button>
         <button class="btn btn-ghost" type="button" data-action="close-modal">Annulla</button>
       </div>
-    </form>`, true);
+    </form>`, true, { message: "I dati letti dal permesso non sono ancora salvati: chiudendo andranno persi e dovrai ricaricare il file.", onDiscard: () => { pendingScan = null; } });
 }
 
 async function saveScanConfirmForm() {
@@ -2619,9 +2788,45 @@ async function saveScanConfirmForm() {
 
 let bulkState = null; // { rows, classifications, cancelRequested, saving, truncated, cancelled }
 
+function bulkDraftKey() {
+  const id = state.profile && state.profile.id ? state.profile.id : "utente";
+  return `permessi-bulk-draft-${id}`;
+}
+function saveBulkDraft() {
+  try {
+    const draft = bulkState ? serializeBulkDraft(bulkState.rows) : null;
+    if (draft) localStorage.setItem(bulkDraftKey(), JSON.stringify(draft));
+    else localStorage.removeItem(bulkDraftKey());
+  } catch { /* bozza non salvabile: il controllo in finestra resta protetto */ }
+}
+function loadBulkDraft() {
+  try {
+    const raw = localStorage.getItem(bulkDraftKey());
+    if (!raw) return null;
+    const draft = JSON.parse(raw);
+    const rows = deserializeBulkDraft(draft);
+    return rows ? { rows, savedAt: draft.savedAt } : null;
+  } catch { return null; }
+}
+function clearBulkDraft() {
+  try { localStorage.removeItem(bulkDraftKey()); } catch { /* niente */ }
+}
+
 function openBulkForm() {
   bulkState = null;
+  const draft = loadBulkDraft();
+  const draftWhen = draft && draft.savedAt
+    ? new Date(draft.savedAt).toLocaleString("it-CH", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
+    : "";
   openModal(`
+    ${draft ? `<div class="form-warn">📝 <strong>Bozza ritrovata:</strong> ${draft.rows.length}
+      permessi già letti${draftWhen ? ` (${esc(draftWhen)})` : ""} e non ancora salvati.
+      Puoi riprendere il controllo da dove eri: dovrai solo riselezionare i file originali
+      per riagganciarli (i dati letti ci sono già).
+      <div class="btn-row">
+        <button class="btn btn-primary" type="button" data-action="bulk-resume-draft">Riprendi il controllo (${draft.rows.length})</button>
+        <button class="btn btn-ghost" type="button" data-action="bulk-discard-draft">Elimina la bozza</button>
+      </div></div>` : ""}
     <h3>📚 Carica tanti permessi insieme</h3>
     <p class="modal-sub">Seleziona <strong>tutti i file in una volta</strong> (PDF o foto,
       massimo <strong>${BULK_MAX_FILES} file</strong>, 20 MB l'uno): il portale li legge uno a uno,
@@ -2729,6 +2934,7 @@ async function handleBulkFiles(fileList) {
     }
     if (!row.fields.vehicleName) row.fields.vehicleName = bulkRowVehicleName(row);
     bulkState.rows.push(row);
+    saveBulkDraft();
     renderReading(i + 1, 1, "");
   }
 
@@ -2821,6 +3027,11 @@ function bulkRowHTML(row, index, classification) {
         </div>
       </div>
       ${metaBits.length ? `<p class="bulk-meta">${esc(metaBits.join(" · "))}</p>` : ""}
+      ${row.fileMissing && !row.saved ? `<div class="field">
+        <label for="bulk-reattach-${index}">📎 Riseleziona il file originale «${esc(row.fileName)}»</label>
+        <input class="input" id="bulk-reattach-${index}" type="file" accept=".pdf,image/*"
+               data-bulk-reattach="${index}" />
+      </div>` : ""}
       <div class="bulk-reasons" id="bulk-reasons-${index}"></div>
       <div class="bulk-outcome" id="bulk-outcome-${index}"></div>
     </article>`;
@@ -2841,6 +3052,15 @@ function openBulkReview() {
     ${bulkState.truncated ? `<div class="form-warn">Hai selezionato più di ${BULK_MAX_FILES} file:
       qui ci sono i primi ${BULK_MAX_FILES}. Gli altri li carichi in un secondo giro.</div>` : ""}
     ${bulkState.cancelled ? `<div class="form-warn">Lettura annullata: qui ci sono solo i file già letti.</div>` : ""}
+    ${bulkState.rows.some((r) => r.fileMissing && !r.saved) ? `<div class="form-warn">
+      📎 <strong>File da riagganciare:</strong> i dati letti sono stati recuperati dalla bozza,
+      ma i file originali vanno riselezionati per poter salvare. Selezionali tutti insieme:
+      li riaggancio da solo per nome.
+      <div class="btn-row">
+        <button class="btn btn-primary" type="button" data-action="bulk-reattach-pick">Riseleziona i file originali…</button>
+      </div>
+      <input id="bulk-reattach-files" type="file" accept=".pdf,image/*" multiple hidden />
+    </div>` : ""}
     <div class="bulk-summary" id="bulk-summary"></div>
     <div class="bulk-list">${rowsHTML}</div>
     <div id="bulk-save-progress" hidden>
@@ -2855,7 +3075,15 @@ function openBulkReview() {
       <button class="btn btn-primary" type="button" data-action="bulk-save" id="bulk-save-btn" disabled>
         Crea veicoli/permessi</button>
       <button class="btn btn-ghost" type="button" data-action="close-modal">Annulla tutto</button>
-    </div>`, "xwide");
+    </div>`, "xwide", {
+    message: () => {
+      const pending = bulkState ? bulkState.rows.filter((r) => !r.saved).length : 0;
+      return pending
+        ? `Chiudere senza salvare? I ${pending} permessi letti e non salvati andranno persi (anche la bozza).`
+        : "";
+    },
+    onDiscard: () => { bulkState = null; clearBulkDraft(); },
+  });
   refreshBulkMeta();
 }
 
@@ -2863,6 +3091,7 @@ function openBulkReview() {
 // gli input (così non perdi il punto in cui stai scrivendo).
 function refreshBulkMeta() {
   if (!bulkState) return;
+  saveBulkDraft();
   bulkState.classifications = classifyBulkRows(
     bulkState.rows, state.vehicles, state.permits);
   const summary = bulkSummary(bulkState.rows, bulkState.classifications);
@@ -3028,6 +3257,7 @@ async function saveBulkRows(alreadyConfirmed = false) {
 
   bulkState.saving = false;
   bulkBusy = false;
+  saveBulkDraft();
   try { await loadData(); renderApp(); } catch { /* riepilogo comunque */ }
   openBulkSummary();
 }
@@ -3071,7 +3301,11 @@ function openBulkSummary() {
       <button class="btn btn-ghost" type="button" data-action="bulk-review">Torna al controllo</button>` : ""}
       <button class="btn ${errors.length ? "btn-ghost" : "btn-primary"}" type="button"
               data-action="bulk-close-summary">Chiudi e vai ai veicoli</button>
-    </div>`, "xwide");
+    </div>`, "xwide", {
+    message: () => (bulkState && bulkState.rows.some((r) => !r.saved && r.saveError)
+      ? "Ci sono permessi non salvati per errore: chiudendo non potrai più riprovare da qui (la bozza con i dati letti resta sul dispositivo e la ritrovi riaprendo «Carica tanti permessi insieme»)."
+      : ""),
+  });
 }
 
 
@@ -3192,6 +3426,7 @@ async function saveNotificationSettings(form) {
       .select().single();
     if (error) throw error;
     state.settings = { ...state.settings, ...data };
+    pageFormDirty = "";
     toast("Impostazioni notifiche salvate.", "success");
     renderApp();
   } catch (error) {
@@ -3220,6 +3455,7 @@ async function inviteUser(form) {
     resultBox.innerHTML = `<div class="form-ok">Invito inviato a ${esc(email)} (${esc(roleLabel(role))}).
       La persona riceve un'email e imposta la sua password dal link.</div>`;
     toast(`Invito inviato a ${email}.`, "success");
+    pageFormDirty = "";
     form.reset();
     await loadData();
     renderApp();
@@ -3326,6 +3562,18 @@ if (typeof document !== "undefined") {
     if (!el) return;
     const action = el.dataset.action;
 
+    // Cambiare sezione/uscire con un modulo in pagina compilato e non
+    // salvato (impostazioni, invito, password): prima conferma.
+    if (pageFormDirty && ["goto", "open-vehicle", "logout", "reload"].includes(action)) {
+      const sameView = action === "goto" && el.dataset.view === state.view;
+      if (!sameView) {
+        const discard = await askDiscardConfirm(
+          `Hai modificato ${pageFormDirty} e non hai salvato: cambiando sezione le modifiche andranno perse.`);
+        if (!discard) return;
+        pageFormDirty = "";
+      }
+    }
+
     switch (action) {
       case "reload":
         window.location.reload();
@@ -3361,10 +3609,15 @@ if (typeof document !== "undefined") {
         renderLogin();
         break;
       case "close-modal":
-        closeModal();
+        await requestCloseModal();
         break;
       case "backdrop":
-        if (event.target === el) closeModal();
+        // Click fuori dalla finestra: NON chiude mai niente, così un
+        // tocco sbagliato non fa perdere il lavoro in corso.
+        if (event.target === el) {
+          toast(modalBusyMessage()
+            || "La finestra resta aperta: per chiuderla usa il pulsante Annulla.", "error");
+        }
         break;
       case "new-vehicle":
         if (canEdit()) openVehicleForm(null);
@@ -3381,6 +3634,7 @@ if (typeof document !== "undefined") {
         if (canEdit()) await setVehicleArchived(el.dataset.id, false);
         break;
       case "pick-icon": {
+        modalDirty = true;
         selectIconInForm(el.dataset.icon);
         const form = document.getElementById("vehicle-form");
         if (form) form.dataset.iconTouched = "1";
@@ -3388,6 +3642,7 @@ if (typeof document !== "undefined") {
       }
       case "remove-vehicle-photo": {
         const form = document.getElementById("vehicle-form");
+        modalDirty = true;
         if (form) form.dataset.removePhoto = "1";
         const preview = document.getElementById("vehicle-photo-preview");
         if (preview) preview.innerHTML = `<div class="hint">La foto verrà rimossa al salvataggio: si vedrà l'icona scelta.</div>`;
@@ -3410,6 +3665,25 @@ if (typeof document !== "undefined") {
         if (input) input.click();
         break;
       }
+      case "bulk-resume-draft": {
+        const draft = loadBulkDraft();
+        if (!draft) { toast("Bozza non trovata.", "error"); openBulkForm(); break; }
+        bulkState = { rows: draft.rows, classifications: [], cancelRequested: false,
+                      saving: false, truncated: false, cancelled: false };
+        openBulkReview();
+        break;
+      }
+      case "bulk-discard-draft": {
+        const ok = await askDiscardConfirm(
+          "Eliminare la bozza con i permessi già letti? I dati letti andranno persi.");
+        if (ok) { clearBulkDraft(); openBulkForm(); }
+        break;
+      }
+      case "bulk-reattach-pick": {
+        const input = document.getElementById("bulk-reattach-files");
+        if (input) input.click();
+        break;
+      }
       case "bulk-cancel-read":
         if (bulkState) {
           bulkState.cancelRequested = true;
@@ -3426,13 +3700,17 @@ if (typeof document !== "undefined") {
       case "bulk-review":
         if (canEdit()) openBulkReview();
         break;
-      case "bulk-close-summary":
+      case "bulk-close-summary": {
+        const guardMsg = modalGuardMessage();
+        if (guardMsg && !(await askDiscardConfirm(guardMsg))) break;
+        if (!bulkState || !bulkState.rows.some((r) => !r.saved)) clearBulkDraft();
         bulkState = null;
         closeModal();
         state.view = "veicoli";
         renderApp();
         window.scrollTo({ top: 0 });
         break;
+      }
       case "edit-permit": {
         const permit = state.permits.find((p) => p.id === el.dataset.id);
         if (canEdit() && permit) openPermitForm(permit.vehicle_id, permit, "edit");
@@ -3458,13 +3736,31 @@ if (typeof document !== "undefined") {
     }
   });
 
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && $modalRoot.innerHTML) closeModal();
+  document.addEventListener("keydown", async (event) => {
+    if (event.key !== "Escape") return;
+    if (confirmOverlayResolve) {
+      const overlay = document.getElementById("confirm-overlay");
+      if (overlay) overlay.click(); // click fuori dalla conferma = resta
+      return;
+    }
+    if (confirmModalResolve) { closeModal(); confirmModalResolve(false); return; }
+    if ($modalRoot.innerHTML) await requestCloseModal();
+  });
+
+  // Chiusura/ricarica pagina con lavoro non salvato: avviso del browser.
+  window.addEventListener("beforeunload", (event) => {
+    if (modalBusyMessage() || modalGuardMessage() || pageFormDirty) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
   });
 
   // Ricerca/filtri veicoli e anteprima foto: aggiornamenti senza re-render
   // completo, così la ricerca non perde il focus mentre si scrive.
   document.addEventListener("input", (event) => {
+    if (event.target.closest && event.target.closest("#modal-root")) modalDirty = true;
+    const pageForm = event.target.closest && event.target.closest("form");
+    if (pageForm && PAGE_FORM_LABELS[pageForm.id]) pageFormDirty = PAGE_FORM_LABELS[pageForm.id];
     if (event.target.id === "vehicle-search") {
       state.vehicleSearch = event.target.value;
       refreshVehicleResults();
@@ -3479,6 +3775,9 @@ if (typeof document !== "undefined") {
 
   document.addEventListener("change", async (event) => {
     const el = event.target;
+    if (el.closest && el.closest("#modal-root")) modalDirty = true;
+    const changedForm = el.closest && el.closest("form");
+    if (changedForm && PAGE_FORM_LABELS[changedForm.id]) pageFormDirty = PAGE_FORM_LABELS[changedForm.id];
     if (el.id === "vehicle-type-filter") {
       state.vehicleTypeFilter = el.value;
       refreshVehicleResults();
@@ -3508,6 +3807,26 @@ if (typeof document !== "undefined") {
         if (form) form.dataset.removePhoto = "";
         preview.innerHTML = `<div class="photo-preview"><img alt="Anteprima foto veicolo" src="${URL.createObjectURL(file)}" /></div>
           <div class="hint">Anteprima: la foto sostituirà l'icona dopo il salvataggio.</div>`;
+      }
+    } else if (el.id === "bulk-reattach-files" && bulkState) {
+      const matched = matchBulkFiles(bulkState.rows, el.files);
+      const missing = bulkState.rows.filter((r) => r.fileMissing && !r.saved).length;
+      toast(matched
+        ? `File riagganciati: ${matched}.${missing ? ` Ne mancano ancora ${missing}.` : " Tutti riagganciati!"}`
+        : "Nessun file corrisponde per nome: riselezionali uno a uno nelle schede qui sotto.",
+        matched && !missing ? "success" : "error");
+      openBulkReview();
+    } else if (el.dataset && el.dataset.bulkReattach !== undefined && bulkState) {
+      const row = bulkState.rows[Number(el.dataset.bulkReattach)];
+      const file = el.files && el.files[0];
+      if (row && file) {
+        row.file = file;
+        row.fileName = file.name;
+        row.fileSize = file.size;
+        row.fileMissing = false;
+        if (/riselezionare/i.test(row.fileError || "")) row.fileError = "";
+        toast("File riagganciato.", "success");
+        openBulkReview();
       }
     } else if (el.id === "bulk-files") {
       if (canEdit()) await handleBulkFiles(el.files);
@@ -3567,7 +3886,7 @@ if (typeof document !== "undefined") {
       if (p1 !== p2) { toast("Le due password non coincidono: riprova.", "error"); return; }
       const { error } = await sb.auth.updateUser({ password: p1 });
       if (error) toast(friendlyError(error), "error");
-      else { toast("Password aggiornata.", "success"); form.reset(); }
+      else { toast("Password aggiornata.", "success"); pageFormDirty = ""; form.reset(); }
     } else if (form.id === "vehicle-form") {
       if (canEdit()) await saveVehicleForm(form);
     } else if (form.id === "permit-form") {
