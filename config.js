@@ -18,7 +18,7 @@
 // bypassa tutta la sicurezza e deve restare segreta, fuori dal frontend
 // (solo nelle Edge Function lato server).
 window.APP_CONFIG = {
-  SUPABASE_URL: "https://INSERIRE-PROGETTO.supabase.co",
-  SUPABASE_ANON_KEY: "INSERIRE-CHIAVE-PUBLISHABLE",
+  SUPABASE_URL: "https://gyvxgfpcnzztjjpqrfnf.supabase.co",
+  SUPABASE_ANON_KEY: "sb_publishable_01tjpUsAvmbRXO4yclQQbw_pS_KEtI_",
   SITE_URL: "https://camillo-vismara-sa.github.io/permessi-speciali/",
 };
