@@ -5,7 +5,9 @@
    Frontend statico (GitHub Pages) + Supabase (Auth, database, Storage).
    La sicurezza vera è nel database (RLS): qui la UI nasconde solo ciò che
    il ruolo "viewer" (solo visualizzazione) non può fare comunque.
-   Solo l'amministratore aggiunge/modifica veicoli, permessi e accessi.
+   Tre ruoli: amministratore (tutto, anche Impostazioni/accessi),
+   gestore (veicoli, permessi, file, lettura automatica) e
+   solo visualizzazione (consulta, non modifica).
    ============================================================================ */
 
 const COMPANY_NAME = "Camillo Vismara SA";
@@ -645,7 +647,21 @@ function normalizeText(value) {
 }
 
 function isAdmin() { return Boolean(state.profile && state.profile.role === "admin"); }
-function roleLabel(role) { return role === "admin" ? "Amministratore" : "Solo visualizzazione"; }
+// Gestore: gestisce veicoli/permessi/file/OCR come l'admin, ma NON
+// Impostazioni, inviti, ruoli e notifiche (solo amministratore).
+function canEdit() {
+  return Boolean(state.profile && (state.profile.role === "admin" || state.profile.role === "manager"));
+}
+function roleLabel(role) {
+  if (role === "admin") return "Amministratore";
+  if (role === "manager") return "Gestore";
+  return "Solo visualizzazione";
+}
+function roleBadgeClass(role) {
+  if (role === "admin") return "role-admin";
+  if (role === "manager") return "role-manager";
+  return "role-viewer";
+}
 
 function orangeThreshold() {
   const n = Number(state.settings && state.settings.orange_threshold_days);
@@ -721,7 +737,7 @@ function friendlyError(error) {
   if (/rate limit|too many requests/i.test(msg)) return "Troppe richieste in poco tempo: aspetta qualche minuto e riprova.";
   if (/jwt expired|invalid jwt|session.*expired/i.test(msg)) return "Sessione scaduta: esci e accedi di nuovo.";
   if (/row-level security|permission denied|not authorized|unauthorized/i.test(msg)) {
-    return "Operazione non consentita per il tuo profilo (solo l'amministratore può modificare).";
+    return "Operazione non consentita per il tuo profilo: veicoli e permessi li modificano amministratore e gestore; impostazioni e accessi solo l'amministratore.";
   }
   if (/duplicate key|unique/i.test(msg)) return "Esiste già un elemento con lo stesso valore univoco.";
   if (/foreign key/i.test(msg)) return "Operazione non possibile: l'elemento è collegato ad altri dati.";
@@ -1072,7 +1088,7 @@ function renderApp() {
         <div class="user-chip">
           <span class="avatar" aria-hidden="true">${esc(initials(me.full_name, me.email))}</span>
           <span class="user-name"><strong>${esc(me.full_name || me.email)}</strong></span>
-          <span class="role-badge ${isAdmin() ? "role-admin" : "role-viewer"}">${esc(roleLabel(me.role))}</span>
+          <span class="role-badge ${roleBadgeClass(me.role)}">${esc(roleLabel(me.role))}</span>
           <button class="btn btn-ghost btn-sm" data-action="logout">Esci</button>
         </div>
       </div>
@@ -1150,7 +1166,7 @@ function viewPanoramica() {
         <p class="lead">Permessi attivi ordinati per scadenza.
         Arancione = scade entro ${threshold} giorni.</p>
       </div>
-      ${isAdmin() ? `<span class="head-actions">
+      ${canEdit() ? `<span class="head-actions">
         <button class="btn btn-green" data-action="scan-permit">📄 Carica permesso e leggi dati</button>
         <button class="btn btn-primary" data-action="new-vehicle">➕ Nuovo veicolo</button>
       </span>` : ""}
@@ -1169,9 +1185,9 @@ function viewPanoramica() {
       ${shown.length ? `<div class="permit-list">${shown.map(permitRowHTML).join("")}</div>`
         : emptyHTML(permits.length
             ? "Nessun permesso in questa categoria. 🎉"
-            : "Non ci sono ancora permessi. " + (isAdmin()
+            : "Non ci sono ancora permessi. " + (canEdit()
                 ? "Aggiungi il primo veicolo con il pulsante qui sopra."
-                : "L'amministratore li inserirà presto."))}
+                : "Verranno inseriti presto."))}
     </div>`;
 }
 
@@ -1228,7 +1244,7 @@ function viewVehicles() {
         <h2>Veicoli</h2>
         <p class="lead">Cerca per nome, marca, modello, targa, numero di flotta o permesso.</p>
       </div>
-      ${isAdmin() ? `<span class="head-actions">
+      ${canEdit() ? `<span class="head-actions">
         <button class="btn btn-green" data-action="scan-permit">📄 Carica permesso e leggi dati</button>
         <button class="btn btn-primary" data-action="new-vehicle">➕ Nuovo veicolo</button>
       </span>` : ""}
@@ -1282,7 +1298,7 @@ function vehicleResultsHTML() {
   if (!list.length) {
     return `<div class="card">${emptyHTML(state.vehicles.length
       ? "Nessun veicolo trovato con questa ricerca o questi filtri."
-      : "Non ci sono ancora veicoli registrati." + (isAdmin() ? " Aggiungi il primo con «Nuovo veicolo»." : ""))}</div>`;
+      : "Non ci sono ancora veicoli registrati." + (canEdit() ? " Aggiungi il primo con «Nuovo veicolo»." : ""))}</div>`;
   }
   return `<div class="vehicle-grid">${list.map(vehicleCardHTML).join("")}</div>`;
 }
@@ -1331,7 +1347,7 @@ function viewVehicleDetail() {
   const active = permitsOfVehicle(vehicle.id, "active");
   const archived = permitsOfVehicle(vehicle.id, "archived")
     .sort((a, b) => String(b.expiry_date).localeCompare(String(a.expiry_date)));
-  const admin = isAdmin();
+  const admin = canEdit(); // admin o gestore
 
   return `
     <button class="link-btn" data-action="goto" data-view="veicoli">← Tutti i veicoli</button>
@@ -1396,7 +1412,7 @@ function derogationsHTML(permit) {
 function permitCardHTML(permit, isArchived) {
   const status = isArchived ? "archiviato" : statusOfPermit(permit);
   const days = daysUntil(permit.expiry_date);
-  const admin = isAdmin();
+  const admin = canEdit(); // admin o gestore
   const metaBits = [];
   if (permit.issuer) metaBits.push(`Ente: ${permit.issuer}`);
   if (permit.permit_number) metaBits.push(`N. ${permit.permit_number}`);
@@ -1486,7 +1502,8 @@ function viewSettings() {
     <div class="card">
       <h3>✉️ Invita una persona</h3>
       <p class="card-sub">L'accesso è solo su invito. La persona riceve un'email e imposta la sua password.
-      <strong>Amministratore</strong> = può modificare tutto.
+      <strong>Amministratore</strong> = può modificare tutto, anche impostazioni e accessi.
+      <strong>Gestore</strong> = carica e modifica veicoli, permessi e file, ma non vede le Impostazioni.
       <strong>Solo visualizzazione</strong> = vede veicoli e scadenze, non modifica niente.</p>
       <div id="invite-result"></div>
       <form id="invite-form" class="inline-form">
@@ -1502,6 +1519,7 @@ function viewSettings() {
           <label for="invite-role">Ruolo</label>
           <select class="input" id="invite-role">
             <option value="viewer">Solo visualizzazione</option>
+            <option value="manager">Gestore</option>
             <option value="admin">Amministratore</option>
           </select>
         </div>
@@ -1529,6 +1547,7 @@ function profileRowHTML(profile) {
         <select class="input" style="width:auto;padding:7px 10px" data-profile-role="${esc(profile.id)}"
                 aria-label="Ruolo di ${esc(profile.full_name || profile.email || "profilo")}">
           <option value="viewer" ${profile.role === "viewer" ? "selected" : ""}>Solo visualizzazione</option>
+          <option value="manager" ${profile.role === "manager" ? "selected" : ""}>Gestore</option>
           <option value="admin" ${profile.role === "admin" ? "selected" : ""}>Amministratore</option>
         </select>
       </td>
@@ -1556,8 +1575,10 @@ function viewProfile() {
         <dt>Nome</dt><dd>${esc(me.full_name || "—")}</dd>
         <dt>Email</dt><dd>${esc(me.email || (state.session && state.session.user.email) || "—")}</dd>
         <dt>Ruolo</dt><dd>${esc(roleLabel(me.role))}${isAdmin()
-          ? " — puoi aggiungere e modificare veicoli, permessi e accessi."
-          : " — puoi consultare veicoli e scadenze, senza modificare."}</dd>
+          ? " — puoi modificare tutto: veicoli, permessi, impostazioni e accessi."
+          : canEdit()
+            ? " — puoi aggiungere e modificare veicoli, permessi e file. Impostazioni e accessi sono riservati all'amministratore."
+            : " — puoi consultare veicoli e scadenze, senza modificare."}</dd>
       </dl>
     </div>
     <div class="card">
@@ -2726,18 +2747,18 @@ if (typeof document !== "undefined") {
         if (event.target === el) closeModal();
         break;
       case "new-vehicle":
-        if (isAdmin()) openVehicleForm(null);
+        if (canEdit()) openVehicleForm(null);
         break;
       case "edit-vehicle": {
         const vehicle = vehicleById(el.dataset.id);
-        if (isAdmin() && vehicle) openVehicleForm(vehicle);
+        if (canEdit() && vehicle) openVehicleForm(vehicle);
         break;
       }
       case "archive-vehicle":
-        if (isAdmin()) await setVehicleArchived(el.dataset.id, true);
+        if (canEdit()) await setVehicleArchived(el.dataset.id, true);
         break;
       case "restore-vehicle":
-        if (isAdmin()) await setVehicleArchived(el.dataset.id, false);
+        if (canEdit()) await setVehicleArchived(el.dataset.id, false);
         break;
       case "pick-icon": {
         selectIconInForm(el.dataset.icon);
@@ -2753,26 +2774,26 @@ if (typeof document !== "undefined") {
         break;
       }
       case "new-permit":
-        if (isAdmin()) openPermitForm(el.dataset.id, null, "new");
+        if (canEdit()) openPermitForm(el.dataset.id, null, "new");
         break;
       case "scan-permit":
-        if (isAdmin()) openScanForm(el.dataset.id || null);
+        if (canEdit()) openScanForm(el.dataset.id || null);
         break;
       case "scan-manual":
-        if (isAdmin() && pendingScan) openScanConfirmForm();
+        if (canEdit() && pendingScan) openScanConfirmForm();
         break;
       case "edit-permit": {
         const permit = state.permits.find((p) => p.id === el.dataset.id);
-        if (isAdmin() && permit) openPermitForm(permit.vehicle_id, permit, "edit");
+        if (canEdit() && permit) openPermitForm(permit.vehicle_id, permit, "edit");
         break;
       }
       case "renew-permit": {
         const permit = state.permits.find((p) => p.id === el.dataset.id);
-        if (isAdmin() && permit) openPermitForm(permit.vehicle_id, permit, "renew");
+        if (canEdit() && permit) openPermitForm(permit.vehicle_id, permit, "renew");
         break;
       }
       case "delete-permit":
-        if (isAdmin()) await deletePermit(el.dataset.id);
+        if (canEdit()) await deletePermit(el.dataset.id);
         break;
       case "open-permit-file":
         await openPermitFile(el.dataset.id);
@@ -2832,7 +2853,7 @@ if (typeof document !== "undefined") {
           <div class="hint">Anteprima: la foto sostituirà l'icona dopo il salvataggio.</div>`;
       }
     } else if (el.id === "scan-file") {
-      if (isAdmin()) await handleScanFile(el.files[0]);
+      if (canEdit()) await handleScanFile(el.files[0]);
     } else if (el.id === "scan-vehicle-choice") {
       const wrap = document.getElementById("scan-new-vehicle");
       if (wrap) wrap.hidden = el.value !== "new";
@@ -2878,11 +2899,11 @@ if (typeof document !== "undefined") {
       if (error) toast(friendlyError(error), "error");
       else { toast("Password aggiornata.", "success"); form.reset(); }
     } else if (form.id === "vehicle-form") {
-      if (isAdmin()) await saveVehicleForm(form);
+      if (canEdit()) await saveVehicleForm(form);
     } else if (form.id === "permit-form") {
-      if (isAdmin()) await savePermitForm(form);
+      if (canEdit()) await savePermitForm(form);
     } else if (form.id === "scan-confirm-form") {
-      if (isAdmin()) await saveScanConfirmForm();
+      if (canEdit()) await saveScanConfirmForm();
     } else if (form.id === "notification-settings-form") {
       if (isAdmin()) await saveNotificationSettings(form);
     } else if (form.id === "invite-form") {

@@ -8,12 +8,18 @@ mostra le scadenze in verde / arancione / rosso e manda **email di
 preavviso** (ad esempio 30, 14, 7 e 3 giorni prima) agli indirizzi che
 scegli tu.
 
-Accesso **solo su invito**, con due ruoli:
+Accesso **solo su invito**, con tre ruoli:
 
 - **Amministratore** — modifica tutto: veicoli, permessi, file,
-  impostazioni, inviti.
-- **Sola visualizzazione** — vede veicoli, permessi e scadenze e può
+  impostazioni, inviti. È l'unico che vede le Impostazioni.
+- **Gestore** — carica e modifica veicoli, permessi e file (inclusa la
+  lettura automatica), ma non vede Impostazioni, inviti e ruoli.
+- **Solo visualizzazione** — vede veicoli, permessi e scadenze e può
   aprire i file, ma non può modificare niente.
+
+> Se il portale era già attivo con due ruoli, per attivare il Gestore
+> esegui una volta `supabase/migrazione-gestore.sql` in SQL Editor e
+> redeploya la Edge Function `invite-user` con il codice aggiornato.
 
 > ⚠️ **Mai condividere la password dell'amministratore.** Ogni persona
 > viene invitata con la propria email e sceglie la propria password.
@@ -36,7 +42,7 @@ Indirizzo del portale una volta online:
 
 Perché sono due cose diverse e devono restare separate:
 
-- **Ruoli diversi:** qui *amministratore / sola visualizzazione*, nella
+- **Ruoli diversi:** qui *amministratore / gestore / solo visualizzazione*, nella
   piattaforma ferie *approvatore / dipendente*. Chi guarda i permessi
   non deve vedere le ferie del personale, e viceversa.
 - **Dati e file separati:** qui ci sono anche i file PDF dei permessi
@@ -282,7 +288,7 @@ Da ora in poi si fa tutto dal portale, senza SQL.
    uno per riga) e **Soglia arancione (giorni)** (entro quanti giorni
    una scadenza è mostrata in arancione; di partenza 30).
 3. **Invita una persona:** sempre in Impostazioni, inserisci nome e
-   cognome, email e ruolo (**Amministratore** o **Sola
+   cognome, email e ruolo (**Amministratore**, **Gestore** o **Solo
    visualizzazione**) e clicca **Invia invito**. Ognuno riceve
    un'email, clicca il link e sceglie la propria password. L'elenco
    di chi ha accesso è nella sezione **Persone con accesso**.

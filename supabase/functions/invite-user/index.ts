@@ -6,9 +6,11 @@
 // su GitHub Pages. Questa funzione gira sui server Supabase, verifica che
 // chi chiama sia un amministratore attivo e solo allora invia l'invito.
 //
-// Body atteso dal frontend: { email, full_name, role: 'admin' | 'viewer' }
-//   * 'admin'  = può modificare veicoli, permessi, file e impostazioni.
-//   * 'viewer' = sola visualizzazione (e download dei file).
+// Body atteso dal frontend:
+//   { email, full_name, role: 'admin' | 'manager' | 'viewer' }
+//   * 'admin'   = Amministratore: tutto, anche impostazioni e accessi.
+//   * 'manager' = Gestore: veicoli, permessi e file; niente Impostazioni.
+//   * 'viewer'  = Solo visualizzazione (e download dei file).
 // L'invitato riceve un'email, clicca il link e sceglie la propria
 // password: nessuno deve mai condividere la password dell'amministratore.
 //
@@ -26,7 +28,7 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 const SITE_URL =
   "https://camillo-vismara-sa.github.io/permessi-speciali/";
 
-const ROLES = ["admin", "viewer"];
+const ROLES = ["admin", "manager", "viewer"];
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "https://camillo-vismara-sa.github.io",
@@ -133,7 +135,7 @@ Deno.serve(async (req: Request) => {
   }
   if (!ROLES.includes(role)) {
     return errorResponse(
-      "Ruolo non valido: scegli 'Amministratore' oppure 'Sola visualizzazione'.",
+      "Ruolo non valido: scegli 'Amministratore', 'Gestore' oppure 'Solo visualizzazione'.",
       400,
     );
   }

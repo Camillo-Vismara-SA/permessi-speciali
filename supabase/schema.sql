@@ -8,20 +8,23 @@
 -- trigger ricreati, seed con "on conflict do nothing").
 --
 -- ATTENZIONE: questo è un progetto Supabase SEPARATO dalla piattaforma
--- ferie (ruoli diversi: qui admin/viewer, lì admin/dipendente; dati e
+-- ferie (ruoli diversi: qui admin/manager/viewer, lì admin/dipendente; dati e
 -- file separati). Non eseguire questo file nel progetto delle ferie.
 --
 -- Modello di sicurezza:
 --   * Accesso solo su invito (registrazione libera chiusa da dashboard,
 --     vedi README): ogni utente Auth ha un profilo con ruolo
---     'admin' (modifica tutto) o 'viewer' (sola visualizzazione).
---   * Gli utenti attivi (admin o viewer) vedono veicoli, permessi,
---     impostazioni di notifica e possono scaricare i file dei permessi.
---   * Solo l'admin attivo crea/modifica/elimina veicoli e permessi,
---     carica/sostituisce/elimina i file e cambia le impostazioni.
+--     'admin' (Amministratore: tutto), 'manager' (Gestore: veicoli,
+--     permessi e file) o 'viewer' (sola visualizzazione).
+--   * Gli utenti attivi vedono veicoli, permessi, impostazioni di
+--     notifica e possono scaricare i file dei permessi.
+--   * Admin e gestore attivi creano/modificano/eliminano veicoli e
+--     permessi e caricano/sostituiscono/eliminano i file.
+--   * Solo l'admin cambia le impostazioni (notifiche email) e gestisce
+--     inviti, ruoli e profili: il gestore non vede le Impostazioni.
 --   * Profili: l'admin vede tutti i profili (elenco in Impostazioni),
---     il viewer vede SOLO il proprio profilo (gli serve per sapere
---     nome/ruolo/stato; non vede email e ruoli degli altri).
+--     gestore e viewer vedono SOLO il proprio profilo (gli serve per
+--     sapere nome/ruolo/stato; non vedono email e ruoli degli altri).
 --   * Nessuno può declassarsi o disattivarsi da solo (trigger di
 --     protezione): può farlo solo un altro admin, così non si resta
 --     mai senza amministratore per un clic sbagliato.
@@ -46,7 +49,7 @@ create table if not exists public.profiles (
   id         uuid primary key references auth.users (id) on delete cascade,
   email      text default '',
   full_name  text default '',
-  role       text not null default 'viewer' check (role in ('admin', 'viewer')),
+  role       text not null default 'viewer' check (role in ('admin', 'manager', 'viewer')),
   is_active  boolean not null default true,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -131,6 +134,13 @@ alter table public.profiles
   add column if not exists is_active boolean not null default true,
   add column if not exists created_at timestamptz not null default now(),
   add column if not exists updated_at timestamptz not null default now();
+
+-- Vincolo ruoli (anche su database creati prima del ruolo Gestore).
+alter table public.profiles
+  drop constraint if exists profiles_role_check;
+alter table public.profiles
+  add constraint profiles_role_check
+  check (role in ('admin', 'manager', 'viewer'));
 
 alter table public.vehicles
   add column if not exists type text default '',
@@ -227,6 +237,20 @@ as $$
   );
 $$;
 
+-- Chi può modificare veicoli/permessi/file: amministratore o gestore attivo.
+create or replace function public.is_manager()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid() and role in ('admin', 'manager') and is_active
+  );
+$$;
+
 create or replace function public.is_active_user()
 returns boolean
 language sql
@@ -241,8 +265,10 @@ as $$
 $$;
 
 revoke all on function public.is_admin() from public, anon;
+revoke all on function public.is_manager() from public, anon;
 revoke all on function public.is_active_user() from public, anon;
 grant execute on function public.is_admin() to authenticated;
+grant execute on function public.is_manager() to authenticated;
 grant execute on function public.is_active_user() to authenticated;
 
 -- ----------------------------------------------------------------------------
@@ -452,50 +478,82 @@ create policy profiles_update_admin on public.profiles
   using (public.is_admin())
   with check (public.is_admin());
 
--- vehicles: lettura per gli utenti attivi, scrittura solo admin attivo.
+-- notification_settings: niente insert/delete (riga unica id=1).
+-- notification_log: lo scrive la Edge Function con la service role;
+-- l'admin può leggerlo (ed eventualmente registrarlo) dall'app.
+revoke all on public.profiles, public.vehicles, public.permits,
+              public.notification_settings, public.notification_log
+  from anon, public;
+grant select, update on public.profiles to authenticated;
+grant select, insert, update, delete on public.vehicles to authenticated;
+grant select, insert, update, delete on public.permits to authenticated;
+grant select, update on public.notification_settings to authenticated;
+grant select, insert on public.notification_log to authenticated;
+
+-- profiles: l'admin vede tutti i profili; ogni utente vede il proprio
+-- (anche se disattivato, così l'app può mostrargli "account disattivato").
+-- Modifica solo admin (con il trigger anti auto-declassamento sopra).
+drop policy if exists profiles_select on public.profiles;
+create policy profiles_select on public.profiles
+  for select to authenticated
+  using (id = auth.uid() or public.is_admin());
+
+drop policy if exists profiles_update_admin on public.profiles;
+create policy profiles_update_admin on public.profiles
+  for update to authenticated
+  using (public.is_admin())
+  with check (public.is_admin());
+
+-- vehicles: lettura per gli utenti attivi, scrittura admin o gestore attivo.
 drop policy if exists vehicles_select on public.vehicles;
 create policy vehicles_select on public.vehicles
   for select to authenticated
   using (public.is_active_user());
 
 drop policy if exists vehicles_insert_admin on public.vehicles;
-create policy vehicles_insert_admin on public.vehicles
+drop policy if exists vehicles_insert_editor on public.vehicles;
+create policy vehicles_insert_editor on public.vehicles
   for insert to authenticated
-  with check (public.is_admin());
+  with check (public.is_manager());
 
 drop policy if exists vehicles_update_admin on public.vehicles;
-create policy vehicles_update_admin on public.vehicles
+drop policy if exists vehicles_update_editor on public.vehicles;
+create policy vehicles_update_editor on public.vehicles
   for update to authenticated
-  using (public.is_admin())
-  with check (public.is_admin());
+  using (public.is_manager())
+  with check (public.is_manager());
 
 drop policy if exists vehicles_delete_admin on public.vehicles;
-create policy vehicles_delete_admin on public.vehicles
+drop policy if exists vehicles_delete_editor on public.vehicles;
+create policy vehicles_delete_editor on public.vehicles
   for delete to authenticated
-  using (public.is_admin());
+  using (public.is_manager());
 
 -- permits: lettura per gli utenti attivi (storico incluso),
--- scrittura solo admin attivo.
+-- scrittura admin o gestore attivo.
 drop policy if exists permits_select on public.permits;
 create policy permits_select on public.permits
   for select to authenticated
   using (public.is_active_user());
 
 drop policy if exists permits_insert_admin on public.permits;
-create policy permits_insert_admin on public.permits
+drop policy if exists permits_insert_editor on public.permits;
+create policy permits_insert_editor on public.permits
   for insert to authenticated
-  with check (public.is_admin());
+  with check (public.is_manager());
 
 drop policy if exists permits_update_admin on public.permits;
-create policy permits_update_admin on public.permits
+drop policy if exists permits_update_editor on public.permits;
+create policy permits_update_editor on public.permits
   for update to authenticated
-  using (public.is_admin())
-  with check (public.is_admin());
+  using (public.is_manager())
+  with check (public.is_manager());
 
 drop policy if exists permits_delete_admin on public.permits;
-create policy permits_delete_admin on public.permits
+drop policy if exists permits_delete_editor on public.permits;
+create policy permits_delete_editor on public.permits
   for delete to authenticated
-  using (public.is_admin());
+  using (public.is_manager());
 
 -- notification_settings: lettura per gli utenti attivi (la soglia
 -- "arancione" serve anche ai viewer per colorare le scadenze),
@@ -550,30 +608,33 @@ values (
 )
 on conflict (id) do nothing;
 
--- Lettura file: utenti attivi (admin o viewer).
+-- Lettura file: utenti attivi.
 drop policy if exists permit_files_select on storage.objects;
 create policy permit_files_select on storage.objects
   for select to authenticated
   using (bucket_id = 'permit-files' and public.is_active_user());
 
--- Caricamento file: solo admin attivo.
+-- Caricamento file: admin o gestore attivo.
 drop policy if exists permit_files_insert_admin on storage.objects;
-create policy permit_files_insert_admin on storage.objects
+drop policy if exists permit_files_insert_editor on storage.objects;
+create policy permit_files_insert_editor on storage.objects
   for insert to authenticated
-  with check (bucket_id = 'permit-files' and public.is_admin());
+  with check (bucket_id = 'permit-files' and public.is_manager());
 
--- Sostituzione file (upsert): solo admin attivo.
+-- Sostituzione file (upsert): admin o gestore attivo.
 drop policy if exists permit_files_update_admin on storage.objects;
-create policy permit_files_update_admin on storage.objects
+drop policy if exists permit_files_update_editor on storage.objects;
+create policy permit_files_update_editor on storage.objects
   for update to authenticated
-  using (bucket_id = 'permit-files' and public.is_admin())
-  with check (bucket_id = 'permit-files' and public.is_admin());
+  using (bucket_id = 'permit-files' and public.is_manager())
+  with check (bucket_id = 'permit-files' and public.is_manager());
 
--- Eliminazione file: solo admin attivo.
+-- Eliminazione file: admin o gestore attivo.
 drop policy if exists permit_files_delete_admin on storage.objects;
-create policy permit_files_delete_admin on storage.objects
+drop policy if exists permit_files_delete_editor on storage.objects;
+create policy permit_files_delete_editor on storage.objects
   for delete to authenticated
-  using (bucket_id = 'permit-files' and public.is_admin());
+  using (bucket_id = 'permit-files' and public.is_manager());
 
 -- ============================================================================
 -- PASSI MANUALI SUCCESSIVI (NON eseguire ora: sono commentati apposta)

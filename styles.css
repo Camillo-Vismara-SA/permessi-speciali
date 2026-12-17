@@ -244,6 +244,7 @@ fieldset.field legend { font-weight: 600; font-size: 0.88rem; margin-bottom: 7px
   padding: 2px 8px; border-radius: 999px; text-transform: uppercase;
 }
 .role-admin { background: var(--danger-bg); color: #991b1b; }
+.role-manager { background: #fef3c7; color: #92400e; }
 .role-viewer { background: rgba(255,255,255,0.65); color: var(--brand-ink); }
 
 .tabs {
