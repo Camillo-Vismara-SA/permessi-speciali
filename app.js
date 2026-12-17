@@ -1816,13 +1816,13 @@ async function saveNotificationSettings(form) {
   submitBtn.disabled = true;
   try {
     const { data, error } = await state.supabase.from("notification_settings")
-      .upsert({
-        id: 1,
+      .update({
         enabled,
         warning_days: warningDays,
         recipients,
         orange_threshold_days: threshold,
       })
+      .eq("id", 1)
       .select().single();
     if (error) throw error;
     state.settings = { ...state.settings, ...data };
