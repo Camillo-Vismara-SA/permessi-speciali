@@ -801,3 +801,6 @@ table.list tr.row-inactive td { color: var(--muted); }
   .activity-entry { padding: 12px; gap: 10px; }
   .activity-summary { font-size: 1.02rem; }
 }
+
+.test-email-row { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-top:16px; }
+.test-email-row .hint { flex:1; min-width:220px; }

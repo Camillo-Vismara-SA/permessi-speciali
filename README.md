@@ -364,9 +364,10 @@ Da ora in poi si fa tutto dal portale, senza SQL.
    sola visualizzazione, accedi con quell'utente e verifica che veda
    veicoli/permessi/file ma **non** possa modificare niente e non veda
    le Impostazioni.
-4. **Email di prova:** con i destinatari impostati al passo 9, manda
-   l'email di prova (funzione `notify-expiries` con body
-   `{ "test": true }`, vedi sotto) e verifica che arrivi.
+4. **Email di prova:** in **Impostazioni → 🔔 Notifiche scadenze**
+   (solo amministratore) clicca **«📧 Invia email di prova»**: parte
+   subito un'email ai destinatari salvati, anche se le notifiche sono
+   spente, senza registrare niente nel log. Verifica che arrivi.
 5. **Permesso in scadenza:** crea un permesso di prova con scadenza
    tra 3 giorni (o oggi): alla prossima esecuzione del cron deve
    partire l'avviso. Per non aspettare domani, puoi lanciare subito la

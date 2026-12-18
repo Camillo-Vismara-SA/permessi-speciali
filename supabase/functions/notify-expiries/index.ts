@@ -67,9 +67,12 @@
 //     default Brevo: "Camillo Vismara SA <sacha@vismara.ch>".
 //   * NOTIFY_REPLY_TO   (opzionale) indirizzo per le risposte.
 //
-// Email di prova: POST con header x-cron-secret e body { "test": true }
+// Email di prova: POST con body { "test": true } e header
+// x-cron-secret, oppure dal portale con il JWT di un amministratore
+// attivo (pulsante «📧 Invia email di prova» in Impostazioni):
 // manda un'email di prova ai destinatari impostati (anche se le
-// notifiche sono disattivate) senza scrivere nulla nel log.
+// notifiche sono disattivate) senza scrivere nulla nel log. La
+// chiamata normale del cron resta protetta solo da x-cron-secret.
 //
 // Deploy una tantum dalla dashboard Supabase (vedi README, passo 7):
 //   Edge Functions -> Deploy a new function -> nome: notify-expiries
@@ -128,11 +131,31 @@ interface DuePermit {
   daysUntil: number;
 }
 
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "https://camillo-vismara-sa.github.io",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type, x-cron-secret",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
 function jsonResponse(body: Record<string, unknown>, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json" },
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
+}
+
+// Log server senza segreti: solo codice/messaggio dell'errore Supabase.
+function logServerError(label: string, err: unknown): void {
+  const e = (err || {}) as Record<string, unknown>;
+  console.error(label, JSON.stringify({
+    code: e.code ?? null,
+    message: e.message ?? String(err),
+    details: e.details ?? null,
+    hint: e.hint ?? null,
+    status: e.status ?? null,
+    name: e.name ?? null,
+  }));
 }
 
 function escapeHtml(value: string): string {
@@ -577,28 +600,11 @@ ${blocksHtml}
 }
 
 Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
   if (req.method !== "POST") {
     return jsonResponse({ ok: false, error: "Metodo non consentito." }, 405);
-  }
-
-  // 1) Autenticazione del cron: secret obbligatorio (fail closed).
-  const cronSecret = Deno.env.get("CRON_SECRET");
-  if (!cronSecret) {
-    console.error("CRON_SECRET non configurata: notifiche disattivate.");
-    return jsonResponse(
-      {
-        ok: false,
-        error:
-          "CRON_SECRET non configurata nei Secrets delle Edge " +
-          "Functions: notifiche di scadenza disattivate finché non " +
-          "viene impostata.",
-      },
-      500,
-    );
-  }
-  const providedSecret = req.headers.get("x-cron-secret") || "";
-  if (!secretMatches(providedSecret, cronSecret)) {
-    return jsonResponse({ ok: false, error: "Chiamata non autorizzata." }, 401);
   }
 
   // Body facoltativo: {} per il cron, { test: true } per la prova.
@@ -610,7 +616,7 @@ Deno.serve(async (req: Request) => {
     // Body vuoto o non JSON: trattato come chiamata cron normale.
   }
 
-  // 2) Client service role (solo lato server).
+  // 1) Client service role (solo lato server).
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!supabaseUrl || !serviceRoleKey) {
@@ -623,14 +629,142 @@ Deno.serve(async (req: Request) => {
     auth: { autoRefreshToken: false, persistSession: false },
   });
 
+  // 2) Autenticazione. Chiamata normale (cron): solo x-cron-secret
+  // uguale a CRON_SECRET (fail closed se manca). Email di prova:
+  // x-cron-secret OPPURE JWT di un amministratore attivo dal portale.
+  const cronSecret = Deno.env.get("CRON_SECRET");
+  const providedSecret = req.headers.get("x-cron-secret") || "";
+  const cronAuthorized = !!cronSecret &&
+    secretMatches(providedSecret, cronSecret);
+  let callerClient: ReturnType<typeof createClient> | null = null;
+
+  if (!cronAuthorized) {
+    if (!isTest) {
+      if (!cronSecret) {
+        console.error("CRON_SECRET non configurata: notifiche disattivate.");
+        return jsonResponse(
+          {
+            ok: false,
+            error:
+              "CRON_SECRET non configurata nei Secrets delle Edge " +
+              "Functions: notifiche di scadenza disattivate finché non " +
+              "viene impostata.",
+          },
+          500,
+        );
+      }
+      return jsonResponse(
+        { ok: false, error: "Chiamata non autorizzata." },
+        401,
+      );
+    }
+    // Prova dal portale: serve un amministratore attivo loggato.
+    const authHeader = req.headers.get("Authorization") || "";
+    const token = authHeader.replace(/^Bearer\s+/i, "").trim();
+    if (!token) {
+      return jsonResponse(
+        {
+          ok: false,
+          error: "Devi accedere al portale come amministratore " +
+            "per inviare l'email di prova.",
+        },
+        401,
+      );
+    }
+    const { data: userData, error: userError } =
+      await admin.auth.getUser(token);
+    if (userError || !userData?.user) {
+      if (userError) logServerError("Verifica sessione fallita", userError);
+      return jsonResponse(
+        {
+          ok: false,
+          error: "Sessione non valida o scaduta: esci e accedi di nuovo.",
+        },
+        401,
+      );
+    }
+    const anonKey = Deno.env.get("SUPABASE_ANON_KEY") ||
+      Deno.env.get("SUPABASE_PUBLISHABLE_KEY");
+    callerClient = anonKey
+      ? createClient(supabaseUrl, anonKey, {
+        auth: { autoRefreshToken: false, persistSession: false },
+        global: { headers: { Authorization: `Bearer ${token}` } },
+      })
+      : null;
+    let { data: callerProfile, error: callerError } = await admin
+      .from("profiles")
+      .select("id, role, is_active")
+      .eq("id", userData.user.id)
+      .maybeSingle();
+    if (callerError || !callerProfile) {
+      if (callerError) {
+        logServerError(
+          "Lettura profilo chiamante (service role) fallita",
+          callerError,
+        );
+      }
+      if (callerClient) {
+        const fallback = await callerClient
+          .from("profiles")
+          .select("id, role, is_active")
+          .eq("id", userData.user.id)
+          .maybeSingle();
+        if (fallback.error) {
+          logServerError(
+            "Lettura profilo chiamante (JWT/RLS) fallita",
+            fallback.error,
+          );
+        } else if (fallback.data && fallback.data.id === userData.user.id) {
+          callerProfile = fallback.data;
+          callerError = null;
+        }
+      }
+    }
+    if (callerError) {
+      return jsonResponse(
+        {
+          ok: false,
+          error: "Impossibile verificare il tuo profilo. Riprova tra poco.",
+        },
+        500,
+      );
+    }
+    if (
+      !callerProfile || callerProfile.role !== "admin" ||
+      !callerProfile.is_active
+    ) {
+      return jsonResponse(
+        {
+          ok: false,
+          error: "Solo l'amministratore può inviare l'email di prova.",
+        },
+        403,
+      );
+    }
+  }
+
   // 3) Impostazioni: interruttore, preavvisi, destinatari.
-  const { data: settings, error: settingsError } = await admin
+  let { data: settings, error: settingsError } = await admin
     .from("notification_settings")
     .select("*")
     .eq("id", 1)
     .maybeSingle<SettingsRow>();
+  if (settingsError && callerClient) {
+    logServerError("Lettura impostazioni (service role) fallita", settingsError);
+    const fallback = await callerClient
+      .from("notification_settings")
+      .select("*")
+      .eq("id", 1)
+      .maybeSingle<SettingsRow>();
+    if (fallback.error) {
+      logServerError("Lettura impostazioni (JWT/RLS) fallita", fallback.error);
+    } else {
+      settings = fallback.data;
+      settingsError = null;
+    }
+  }
   if (settingsError) {
-    console.error("Lettura impostazioni fallita", settingsError);
+    logServerError("Lettura impostazioni fallita", settingsError);
     return jsonResponse(
       { ok: false, error: "Impossibile leggere le impostazioni di notifica." },
       500,

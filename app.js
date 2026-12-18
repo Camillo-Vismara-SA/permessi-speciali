@@ -2291,6 +2291,11 @@ function viewSettings() {
         </div>
         <button class="btn btn-primary" type="submit">Salva impostazioni notifiche</button>
       </form>
+      <div class="test-email-row">
+        <button class="btn btn-ghost" type="button" data-action="send-test-email" id="test-email-btn">📧 Invia email di prova</button>
+        <span class="hint">Manda subito un'email di prova agli indirizzi qui sopra (salvati), per verificare che le notifiche arrivano.</span>
+      </div>
+      <div id="test-email-result"></div>
     </div>
 
     <div class="card">
@@ -4080,6 +4085,67 @@ async function inviteErrorMessage(error) {
   return msg || "Invito non riuscito.";
 }
 
+async function sendTestEmail() {
+  if (!isAdmin()) return;
+  const resultBox = document.getElementById("test-email-result");
+  const btn = document.getElementById("test-email-btn");
+  if (pageFormDirty === "notification-settings-form") {
+    toast("Hai modifiche alle notifiche non salvate: prima clicca «Salva impostazioni notifiche», poi manda la prova.", "error");
+    return;
+  }
+  const recipients = Array.isArray(state.settings.recipients)
+    ? state.settings.recipients : [];
+  if (!recipients.length) {
+    toast("Prima aggiungi almeno un'email destinataria e salva le impostazioni.", "error");
+    return;
+  }
+  const ok = await confirmModal({
+    title: "Inviare l'email di prova?",
+    message: `Partirà subito un'email di prova a: ${recipients.join(", ")}. ` +
+      "Serve solo a verificare che le notifiche arrivano; non cambia niente nel portale.",
+    confirmLabel: "📧 Invia prova",
+  });
+  if (!ok) return;
+  if (btn) { btn.disabled = true; btn.textContent = "Invio prova…"; }
+  if (resultBox) resultBox.innerHTML = "";
+  try {
+    const { data, error } = await state.supabase.functions.invoke("notify-expiries", {
+      body: { test: true },
+    });
+    if (error) throw new Error(await testEmailErrorMessage(error));
+    if (data && data.error) throw new Error(data.error);
+    const sentTo = (data && Array.isArray(data.recipients) && data.recipients.length)
+      ? data.recipients : recipients;
+    if (resultBox) {
+      resultBox.innerHTML = `<div class="form-ok">✅ Email di prova inviata a ${esc(sentTo.join(", "))}. ` +
+        `Controlla la casella (anche spam/promozioni): se arriva, le notifiche funzionano.</div>`;
+    }
+    toast("Email di prova inviata.", "success");
+  } catch (error) {
+    if (resultBox) {
+      resultBox.innerHTML = `<div class="form-error" role="alert">❌ Prova non riuscita: ${esc(friendlyError(error))}</div>`;
+    }
+  } finally {
+    const b = document.getElementById("test-email-btn");
+    if (b) { b.disabled = false; b.textContent = "📧 Invia email di prova"; }
+  }
+}
+
+async function testEmailErrorMessage(error) {
+  let detail = "";
+  try {
+    if (error.context && typeof error.context.json === "function") {
+      const body = await error.context.clone().json();
+      detail = body.error || body.message || "";
+    }
+  } catch { /* corpo non JSON */ }
+  const msg = detail || error.message || "";
+  if (/not found|404|function.*not/i.test(msg)) {
+    return "La funzione notify-expiries aggiornata non è ancora attiva su Supabase: va rideployata prima di poter mandare la prova dal portale.";
+  }
+  return msg || "Invio della prova non riuscito.";
+}
+
 function activeAdminCount() {
   return state.profiles.filter((p) => p.role === "admin" && p.is_active).length;
 }
@@ -4439,6 +4505,9 @@ if (typeof document !== "undefined") {
         break;
       case "open-permit-file":
         await openPermitFile(el.dataset.id);
+        break;
+      case "send-test-email":
+        sendTestEmail();
         break;
       case "deactivate-profile":
         if (isAdmin()) await setProfileActive(el.dataset.id, false);
