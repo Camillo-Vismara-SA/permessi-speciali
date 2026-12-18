@@ -48,6 +48,21 @@ function errorResponse(message: string, status: number): Response {
   return jsonResponse({ ok: false, error: message }, status);
 }
 
+// Log server dettagliato ma senza segreti: mai token, chiavi o password,
+// solo codice/messaggio/dettagli dell'errore restituito da Supabase.
+// Nei Logs della funzione si vede così il motivo vero di un 500.
+function logServerError(label: string, err: unknown): void {
+  const e = (err || {}) as Record<string, unknown>;
+  console.error(label, JSON.stringify({
+    code: e.code ?? null,
+    message: e.message ?? String(err),
+    details: e.details ?? null,
+    hint: e.hint ?? null,
+    status: e.status ?? null,
+    name: e.name ?? null,
+  }));
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -81,18 +96,51 @@ Deno.serve(async (req: Request) => {
   }
   const { data: userData, error: userError } = await admin.auth.getUser(token);
   if (userError || !userData?.user) {
+    if (userError) logServerError("Verifica sessione fallita", userError);
     return errorResponse(
       "Sessione non valida o scaduta: esci e accedi di nuovo.",
       401,
     );
   }
 
+  // Client con il JWT del chiamante: legge i dati come l'utente loggato,
+  // quindi sotto RLS (policy profiles_select: id = auth.uid() o admin).
+  // Serve come ripiego se la lettura con service role fallisce: la
+  // sicurezza non cambia, perché il profilo letto è quello del token
+  // già verificato qui sopra e il controllo admin resta identico.
+  const anonKey = Deno.env.get("SUPABASE_ANON_KEY") ||
+    Deno.env.get("SUPABASE_PUBLISHABLE_KEY");
+  const callerClient = anonKey
+    ? createClient(supabaseUrl, anonKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+      global: { headers: { Authorization: `Bearer ${token}` } },
+    })
+    : null;
+
   // 2) Solo un amministratore attivo può invitare.
-  const { data: callerProfile, error: callerError } = await admin
+  let { data: callerProfile, error: callerError } = await admin
     .from("profiles")
     .select("id, role, is_active")
     .eq("id", userData.user.id)
     .maybeSingle();
+  if (callerError || !callerProfile) {
+    if (callerError) {
+      logServerError("Lettura profilo chiamante (service role) fallita", callerError);
+    }
+    if (callerClient) {
+      const fallback = await callerClient
+        .from("profiles")
+        .select("id, role, is_active")
+        .eq("id", userData.user.id)
+        .maybeSingle();
+      if (fallback.error) {
+        logServerError("Lettura profilo chiamante (JWT/RLS) fallita", fallback.error);
+      } else if (fallback.data && fallback.data.id === userData.user.id) {
+        callerProfile = fallback.data;
+        callerError = null;
+      }
+    }
+  }
   if (callerError) {
     return errorResponse(
       "Impossibile verificare il tuo profilo. Riprova tra poco.",
@@ -141,11 +189,28 @@ Deno.serve(async (req: Request) => {
   }
 
   // 4) Se esiste già un profilo con questa email, non inviare un doppione.
-  const { data: existing, error: existingError } = await admin
+  let { data: existing, error: existingError } = await admin
     .from("profiles")
     .select("id, email, role, is_active")
     .ilike("email", email)
     .maybeSingle();
+  if (existingError) {
+    logServerError("Controllo doppione profilo (service role) fallito", existingError);
+    // Ripiego sotto RLS: l'admin verificato può leggere tutti i profili.
+    if (callerClient) {
+      const fallback = await callerClient
+        .from("profiles")
+        .select("id, email, role, is_active")
+        .ilike("email", email)
+        .maybeSingle();
+      if (fallback.error) {
+        logServerError("Controllo doppione profilo (JWT/RLS) fallito", fallback.error);
+      } else {
+        existing = fallback.data;
+        existingError = null;
+      }
+    }
+  }
   if (existingError) {
     return errorResponse(
       "Impossibile controllare l'elenco utenti. Riprova tra poco.",
@@ -186,7 +251,7 @@ Deno.serve(async (req: Request) => {
         429,
       );
     }
-    console.error("Invito fallito", inviteError);
+    logServerError("Invito fallito", inviteError);
     return errorResponse(
       "Invito non riuscito. Controlla che l'email sia corretta e riprova tra poco.",
       502,
@@ -197,7 +262,7 @@ Deno.serve(async (req: Request) => {
   // Il trigger su auth.users crea già il profilo (ruolo 'viewer'): qui
   // impostiamo il ruolo deciso dall'amministratore. Upsert per coprire
   // l'eventuale race con il trigger.
-  const { error: profileError } = await admin
+  let { error: profileError } = await admin
     .from("profiles")
     .upsert(
       {
@@ -211,9 +276,27 @@ Deno.serve(async (req: Request) => {
     );
 
   if (profileError) {
+    logServerError("Completamento profilo invitato (service role) fallito", profileError);
+    // Ripiego sotto RLS: il profilo base esiste già (trigger) e l'admin
+    // verificato può aggiornarlo (policy profiles_update_admin).
+    if (callerClient) {
+      const fallback = await callerClient
+        .from("profiles")
+        .update({ email, full_name: fullName, role, is_active: true })
+        .eq("id", invited.user.id)
+        .select("id")
+        .maybeSingle();
+      if (fallback.error) {
+        logServerError("Completamento profilo invitato (JWT/RLS) fallito", fallback.error);
+      } else if (fallback.data) {
+        profileError = null;
+      }
+    }
+  }
+
+  if (profileError) {
     // L'invito è partito e il profilo base esiste (trigger, ruolo
     // 'viewer'): segnaliamo che il ruolo va controllato a mano.
-    console.error("Profilo invitato non completato", profileError);
     return jsonResponse({
       ok: true,
       warning:
