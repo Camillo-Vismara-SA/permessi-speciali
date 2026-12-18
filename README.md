@@ -17,6 +17,17 @@ Accesso **solo su invito**, con tre ruoli:
 - **Solo visualizzazione** — vede veicoli, permessi e scadenze e può
   aprire i file, ma non può modificare niente.
 
+## Cronologia eventi (solo amministratore)
+
+La voce **🕘 Cronologia** la vede solo l'amministratore: registra chi ha
+creato, modificato o eliminato veicoli, permessi, profili e impostazioni
+notifiche, con data/ora, ricerca e filtri. La registrazione avviene nel
+database (trigger), così anche le eliminazioni restano nella storia e
+nessuno può modificare la cronologia dall'app. Su un portale già attivo
+va accesa una volta eseguendo `supabase/migrazione-cronologia.sql` in
+Supabase → SQL Editor → Run; finché non è attiva, la pagina lo segnala
+e il resto del portale funziona normalmente.
+
 ## Caricare tanti permessi insieme
 
 Con **📚 Carica tanti permessi insieme** (Panoramica o Veicoli,

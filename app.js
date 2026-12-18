@@ -93,7 +93,9 @@ function permitStatus(expiry, threshold = DEFAULT_ORANGE_THRESHOLD, today) {
 // Esportazione per i test Node (nel browser `module` non esiste).
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { daysUntil, permitStatus, todayZurichISO, parseCivilDate, parsePermitText,
-    bulkPlateKey, classifyBulkRows, bulkSummary, serializeBulkDraft, deserializeBulkDraft, matchBulkFiles };
+    bulkPlateKey, classifyBulkRows, bulkSummary, serializeBulkDraft, deserializeBulkDraft, matchBulkFiles,
+    activityVerb, activityEntityLabel, activityActorLabel, formatActivityDateTime,
+    activityDetailLines, activityMatches };
 }
 /* ============================================================================
    Lettura automatica GRATUITA dei permessi (OCR nel browser).
@@ -839,7 +841,11 @@ const state = {
     orange_threshold_days: DEFAULT_ORANGE_THRESHOLD,
     expired_reminders_enabled: true,
   },
-  view: "panoramica",       // panoramica | veicoli | veicolo | impostazioni | profilo
+  view: "panoramica",       // panoramica | veicoli | veicolo | cronologia | impostazioni | profilo
+  activity: {               // cronologia eventi (solo admin, caricata su richiesta)
+    items: [], loaded: false, loading: false, missing: false, error: "",
+    hasMore: false, search: "", actionFilter: "tutti", entityFilter: "tutti",
+  },
   simpleView: null,         // null = preferenza salvata/default per ruolo e schermo
   simpleFilter: "tutti",    // tutti | scaduto | in-scadenza | valido
   simpleSearch: "",
@@ -1376,7 +1382,7 @@ function renderApp() {
     ["panoramica", "📋 Panoramica"],
     ["veicoli", "🚛 Veicoli"],
   ];
-  if (isAdmin()) tabs.push(["impostazioni", "⚙️ Impostazioni"]);
+  if (isAdmin()) tabs.push(["cronologia", "🕘 Cronologia"], ["impostazioni", "⚙️ Impostazioni"]);
   tabs.push(["profilo", "👤 Profilo"]);
   const activeTab = state.view === "veicolo" ? "veicoli" : state.view;
 
@@ -1422,6 +1428,7 @@ function renderView() {
   switch (state.view) {
     case "veicoli": return isSimpleView() ? viewSimpleVehicles() : viewVehicles();
     case "veicolo": return viewVehicleDetail();
+    case "cronologia": return isAdmin() ? viewActivityLog() : viewPanoramica();
     case "impostazioni": return isAdmin() ? viewSettings() : viewPanoramica();
     case "profilo": return viewProfile();
     default: return isSimpleView() ? viewSimpleHome() : viewPanoramica();
@@ -1463,7 +1470,8 @@ function simpleQuickActionsHTML() {
       <button class="btn btn-green simple-action" data-action="scan-permit">📄 Carica permesso e leggi dati</button>
       <button class="btn btn-green simple-action" data-action="scan-bulk">📚 Carica tanti permessi insieme</button>
       <button class="btn btn-primary simple-action" data-action="new-vehicle">➕ Nuovo veicolo</button>` : ""}
-    ${isAdmin() ? `<button class="btn btn-ghost simple-action" data-action="goto" data-view="impostazioni">⚙️ Impostazioni</button>` : ""}
+    ${isAdmin() ? `<button class="btn btn-ghost simple-action" data-action="goto" data-view="cronologia">🕘 Cronologia</button>
+      <button class="btn btn-ghost simple-action" data-action="goto" data-view="impostazioni">⚙️ Impostazioni</button>` : ""}
   </div>`;
 }
 
@@ -1916,6 +1924,311 @@ function permitCardHTML(permit, isArchived) {
           <button class="btn btn-ghost btn-sm" data-action="delete-permit" data-id="${esc(permit.id)}">🗑️ Elimina dallo storico</button>` : ""}
       </div>
     </article>`;
+}
+
+/* --------------------- Cronologia eventi (solo admin) ---------------------
+   La pagina legge public.activity_log, scritta dai trigger lato database
+   (supabase/migrazione-cronologia.sql). Finché la migrazione non è stata
+   eseguita su Supabase, la pagina lo dice chiaramente senza rompere il
+   resto del portale. Gestore e visualizzatore non vedono la voce e la
+   RLS impedisce comunque la lettura. */
+
+const ACTIVITY_PAGE_SIZE = 100;
+
+const ACTIVITY_FIELD_LABELS = {
+  type: "Tipo", name: "Nome", brand: "Marca", model: "Modello",
+  plate: "Targa", fleet_number: "Numero flotta", notes: "Note",
+  icon: "Icona", is_archived: "Archiviato", photo_changed: "Foto veicolo",
+  vehicle_id: "Veicolo", issuer: "Ente / cantone",
+  permit_number: "Numero permesso", issue_date: "Data di rilascio",
+  expiry_date: "Scadenza", length_m: "Lunghezza (m)", width_m: "Larghezza (m)",
+  height_m: "Altezza (m)", weight_t: "Peso (t)", axle_load_t: "Carico asse (t)",
+  other_derogations: "Altre deroghe", file_name: "Nome file",
+  file_changed: "File allegato", status: "Stato",
+  email: "Email", full_name: "Nome e cognome", role: "Ruolo",
+  is_active: "Accesso attivo",
+  enabled: "Notifiche attive", warning_days: "Preavvisi (giorni)",
+  recipients: "Email destinatari", orange_threshold_days: "Soglia arancione (giorni)",
+  expired_reminders_enabled: "Promemoria scaduti",
+};
+
+function activityEntityLabel(entity) {
+  return {
+    vehicle: "Veicolo",
+    permit: "Permesso",
+    profile: "Profilo",
+    notification_settings: "Impostazioni",
+  }[entity] || entity || "";
+}
+
+// Verbo + icona in italiano semplice, con i casi speciali
+// (archiviazione/rinnovo, ripristino, disattivazione accesso...).
+function activityVerb(entry) {
+  const changed = (entry && entry.details && entry.details.changed) || {};
+  if (entry.action === "insert") return { icon: "➕", label: "ha creato", cls: "create" };
+  if (entry.action === "delete") return { icon: "🗑️", label: "ha eliminato", cls: "delete" };
+  if (changed.status && changed.status.new === "archived") {
+    return { icon: "📦", label: "ha archiviato (rinnovo o archiviazione)", cls: "archive" };
+  }
+  if (changed.status && changed.status.new === "active") {
+    return { icon: "♻️", label: "ha riattivato", cls: "restore" };
+  }
+  if (changed.is_archived && changed.is_archived.new === true) {
+    return { icon: "📦", label: "ha archiviato", cls: "archive" };
+  }
+  if (changed.is_archived && changed.is_archived.new === false) {
+    return { icon: "♻️", label: "ha ripristinato", cls: "restore" };
+  }
+  if (changed.is_active && changed.is_active.new === false) {
+    return { icon: "🚫", label: "ha disattivato l'accesso di", cls: "delete" };
+  }
+  if (changed.is_active && changed.is_active.new === true) {
+    return { icon: "✅", label: "ha riattivato l'accesso di", cls: "restore" };
+  }
+  if (changed.role) return { icon: "🔑", label: "ha cambiato il ruolo di", cls: "update" };
+  return { icon: "✏️", label: "ha modificato", cls: "update" };
+}
+
+function activityActorLabel(entry) {
+  if (!entry || entry.actor_role === "system" || !entry.actor_id) return "Sistema";
+  return entry.actor_name || entry.actor_email || "Utente";
+}
+
+function activityActorRoleLabel(entry) {
+  if (!entry || entry.actor_role === "system" || !entry.actor_id) return "automatico";
+  return roleLabel(entry.actor_role);
+}
+
+// Data e ora di Zurigo, es. "18 dic 2026, 07:05".
+function formatActivityDateTime(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "—";
+  try {
+    return new Intl.DateTimeFormat("it-CH", {
+      timeZone: "Europe/Zurich",
+      day: "numeric", month: "short", year: "numeric",
+      hour: "2-digit", minute: "2-digit", hour12: false,
+    }).format(date);
+  } catch (e) {
+    return date.toLocaleString("it-CH");
+  }
+}
+
+function formatActivityValue(field, value) {
+  if (value === null || value === undefined || value === "") return "—";
+  if (typeof value === "boolean") return value ? "sì" : "no";
+  if (Array.isArray(value)) return value.length ? value.join(", ") : "—";
+  if (field === "role") return roleLabel(value);
+  if (field === "status") return value === "archived" ? "Archiviato" : "Attivo";
+  if (field === "type") return vehicleTypeLabel(value);
+  if ((field === "issue_date" || field === "expiry_date") && /^\d{4}-\d{2}-\d{2}/.test(String(value))) {
+    return fmtDate(String(value).slice(0, 10));
+  }
+  if (["length_m", "width_m", "height_m", "weight_t", "axle_load_t"].includes(field)) {
+    return fmtNum(value);
+  }
+  return String(value);
+}
+
+// Righe di dettaglio essenziali: per le modifiche "Campo: vecchio → nuovo",
+// per creazioni/eliminazioni i valori principali.
+function activityDetailLines(entry) {
+  const details = (entry && entry.details) || {};
+  const lines = [];
+  const changed = details.changed || {};
+  const changedFields = Object.keys(changed);
+  if (entry.action === "update" && changedFields.length) {
+    for (const field of changedFields) {
+      const label = ACTIVITY_FIELD_LABELS[field] || field;
+      lines.push(`${label}: ${formatActivityValue(field, changed[field].old)} → ${formatActivityValue(field, changed[field].new)}`);
+    }
+    return lines;
+  }
+  const source = entry.action === "delete" ? (details.old || {}) : (details.new || {});
+  for (const field of Object.keys(source)) {
+    const value = source[field];
+    if (value === null || value === undefined || value === "") continue;
+    if (field === "vehicle_id") continue; // il veicolo è già nel riassunto
+    lines.push(`${ACTIVITY_FIELD_LABELS[field] || field}: ${formatActivityValue(field, value)}`);
+  }
+  return lines;
+}
+
+// Filtro client (ricerca libera + tipo evento + sezione), usato anche
+// come rete di sicurezza sui risultati già caricati.
+function activityMatches(entry, search, actionFilter, entityFilter) {
+  if (actionFilter && actionFilter !== "tutti" && entry.action !== actionFilter) return false;
+  if (entityFilter && entityFilter !== "tutti" && entry.entity !== entityFilter) return false;
+  const query = normalizeText(search).trim();
+  if (!query) return true;
+  const haystack = normalizeText([
+    entry.summary, entry.actor_name, entry.actor_email,
+    activityEntityLabel(entry.entity), activityVerb(entry).label,
+    activityDetailLines(entry).join(" "),
+  ].filter(Boolean).join(" "));
+  return query.split(/\s+/).every((word) => haystack.includes(word));
+}
+
+function activityEntryHTML(entry) {
+  const verb = activityVerb(entry);
+  const actor = activityActorLabel(entry);
+  const lines = activityDetailLines(entry);
+  return `
+    <article class="activity-entry act-${verb.cls}">
+      <span class="activity-icon" aria-hidden="true">${verb.icon}</span>
+      <div class="activity-main">
+        <p class="activity-summary">
+          <strong>${esc(actor)}</strong> ${esc(verb.label)} —
+          ${esc(entry.summary || activityEntityLabel(entry.entity))}
+        </p>
+        <p class="activity-meta">
+          ${esc(formatActivityDateTime(entry.created_at))} ·
+          ${esc(activityEntityLabel(entry.entity))} ·
+          ${esc(actor)} (${esc(activityActorRoleLabel(entry))}${entry.actor_email && entry.actor_role !== "system" ? `, ${esc(entry.actor_email)}` : ""})
+        </p>
+        ${lines.length ? `<ul class="activity-details">
+          ${lines.map((line) => `<li>${esc(line)}</li>`).join("")}
+        </ul>` : ""}
+      </div>
+    </article>`;
+}
+
+function activityResultsHTML() {
+  const act = state.activity;
+  if (act.missing) {
+    return `<div class="card activity-missing">
+      <h3>🕘 Cronologia da attivare</h3>
+      <p class="card-sub">La cronologia è pronta nel portale, ma va accesa una volta
+      sola su Supabase con un passaggio SQL (migrazione-cronologia.sql).
+      Finché non è attiva, il resto del portale funziona normalmente e gli
+      eventi non vengono ancora registrati.</p>
+    </div>`;
+  }
+  if (act.error) {
+    return `<div class="card">${emptyHTML(`Non riesco a leggere la cronologia: ${act.error}`)}</div>`;
+  }
+  if (act.loading && !act.items.length) {
+    return `<div class="card">${emptyHTML("Carico la cronologia…")}</div>`;
+  }
+  const shown = act.items.filter((entry) =>
+    activityMatches(entry, act.search, act.actionFilter, act.entityFilter));
+  if (!shown.length) {
+    return `<div class="card">${emptyHTML(act.items.length || act.loaded
+      ? "Nessun evento trovato con questi filtri."
+      : "Ancora nessun evento registrato. Le prossime creazioni, modifiche ed eliminazioni compariranno qui.")}</div>`;
+  }
+  return `
+    <div class="activity-timeline">${shown.map(activityEntryHTML).join("")}</div>
+    <div class="btn-row activity-more-row">
+      ${act.hasMore ? `<button class="btn btn-ghost" data-action="activity-more"
+          ${act.loading ? "disabled" : ""}>${act.loading ? "Carico…" : "Carica altri eventi"}</button>` : ""}
+      <span class="hint">${shown.length} eventi mostrati${act.hasMore ? " (ce ne sono altri più vecchi)" : ""}</span>
+    </div>`;
+}
+
+function refreshActivityResults() {
+  const box = document.getElementById("activity-results");
+  if (box) box.innerHTML = activityResultsHTML();
+}
+
+function isActivityTableMissing(error) {
+  const text = `${error && error.code ? error.code : ""} ${error && error.message ? error.message : ""}`;
+  return /42P01|PGRST205|activity_log.*(does not exist|not.*schema cache)|relation .* does not exist/i.test(text);
+}
+
+// Carica la cronologia (100 alla volta, dal più recente). I filtri di
+// tipo/sezione e la ricerca vanno anche al database, così "Carica altri"
+// continua nella stessa selezione.
+async function loadActivityLog(reset = true) {
+  if (!isAdmin() || !state.supabase) return;
+  const act = state.activity;
+  if (act.loading) return;
+  act.loading = true;
+  if (reset) { act.items = []; act.hasMore = false; }
+  refreshActivityResults();
+  try {
+    const offset = reset ? 0 : act.items.length;
+    let query = state.supabase.from("activity_log")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .range(offset, offset + ACTIVITY_PAGE_SIZE - 1);
+    if (act.actionFilter !== "tutti") query = query.eq("action", act.actionFilter);
+    if (act.entityFilter !== "tutti") query = query.eq("entity", act.entityFilter);
+    const search = act.search.trim().replace(/[%_,()]/g, " ").trim();
+    if (search) {
+      query = query.or(
+        `summary.ilike.%${search}%,actor_name.ilike.%${search}%,actor_email.ilike.%${search}%`);
+    }
+    const { data, error } = await query;
+    if (error) throw error;
+    act.missing = false;
+    act.error = "";
+    act.loaded = true;
+    const rows = data || [];
+    act.items = reset ? rows : act.items.concat(rows);
+    act.hasMore = rows.length === ACTIVITY_PAGE_SIZE;
+  } catch (error) {
+    if (isActivityTableMissing(error)) {
+      act.missing = true;
+      act.error = "";
+      act.loaded = true;
+      act.items = [];
+      act.hasMore = false;
+    } else {
+      act.error = friendlyError(error);
+    }
+  } finally {
+    act.loading = false;
+    if (state.view === "cronologia") refreshActivityResults();
+  }
+}
+
+function viewActivityLog() {
+  const act = state.activity;
+  const actionOptions = [
+    ["tutti", "Tutti gli eventi"],
+    ["insert", "➕ Creazioni"],
+    ["update", "✏️ Modifiche"],
+    ["delete", "🗑️ Eliminazioni"],
+  ].map(([value, label]) => `<option value="${value}" ${act.actionFilter === value ? "selected" : ""}>${label}</option>`).join("");
+  const entityOptions = [
+    ["tutti", "Tutte le sezioni"],
+    ["vehicle", "🚛 Veicoli"],
+    ["permit", "📄 Permessi"],
+    ["profile", "👤 Profili"],
+    ["notification_settings", "⚙️ Impostazioni"],
+  ].map(([value, label]) => `<option value="${value}" ${act.entityFilter === value ? "selected" : ""}>${label}</option>`).join("");
+  return `
+    <div class="page-head">
+      <div>
+        <h2>🕘 Cronologia eventi</h2>
+        <p class="lead">Solo tu come amministratore vedi questa pagina: chi ha creato,
+        modificato o eliminato veicoli, permessi, profili e impostazioni, dal più recente.</p>
+      </div>
+      <span class="head-actions">
+        <button class="btn btn-ghost" data-action="activity-refresh">🔄 Aggiorna</button>
+      </span>
+    </div>
+
+    <div class="card">
+      <div class="toolbar">
+        <div class="field search-field">
+          <label for="activity-search">🔎 Cerca (persona, veicolo, targa, permesso…)</label>
+          <input class="input" id="activity-search" type="search" autocomplete="off"
+                 placeholder="Es. Mario, TI 123456, eliminato…"
+                 value="${esc(act.search)}" />
+        </div>
+        <div class="field filter-field">
+          <label for="activity-action-filter">Tipo evento</label>
+          <select class="input" id="activity-action-filter">${actionOptions}</select>
+        </div>
+        <div class="field filter-field">
+          <label for="activity-entity-filter">Sezione</label>
+          <select class="input" id="activity-entity-filter">${entityOptions}</select>
+        </div>
+      </div>
+      <div id="activity-results">${activityResultsHTML()}</div>
+    </div>`;
 }
 
 /* ----------------------------- Impostazioni ----------------------------- */
@@ -3857,6 +4170,15 @@ if (typeof document !== "undefined") {
         state.view = el.dataset.view;
         renderApp();
         window.scrollTo({ top: 0 });
+        if (state.view === "cronologia" && isAdmin() && !state.activity.loaded) {
+          loadActivityLog(true);
+        }
+        break;
+      case "activity-refresh":
+        if (isAdmin()) loadActivityLog(true);
+        break;
+      case "activity-more":
+        if (isAdmin()) loadActivityLog(false);
         break;
       case "open-vehicle":
         state.selectedVehicleId = el.dataset.id;
@@ -4048,6 +4370,11 @@ if (typeof document !== "undefined") {
     if (event.target.id === "vehicle-search") {
       state.vehicleSearch = event.target.value;
       refreshVehicleResults();
+    } else if (event.target.id === "activity-search") {
+      state.activity.search = event.target.value;
+      refreshActivityResults();
+      clearTimeout(state.activity._searchTimer);
+      state.activity._searchTimer = setTimeout(() => loadActivityLog(true), 350);
     } else if (event.target.id === "simple-search") {
       state.simpleSearch = event.target.value;
       refreshSimpleResults();
@@ -4074,7 +4401,13 @@ if (typeof document !== "undefined") {
     if (el.closest && el.closest("#modal-root")) modalDirty = true;
     const changedForm = el.closest && el.closest("form");
     if (changedForm && PAGE_FORM_LABELS[changedForm.id]) pageFormDirty = PAGE_FORM_LABELS[changedForm.id];
-    if (el.id === "vehicle-type-filter") {
+    if (el.id === "activity-action-filter") {
+      state.activity.actionFilter = el.value;
+      loadActivityLog(true);
+    } else if (el.id === "activity-entity-filter") {
+      state.activity.entityFilter = el.value;
+      loadActivityLog(true);
+    } else if (el.id === "vehicle-type-filter") {
       state.vehicleTypeFilter = el.value;
       refreshVehicleResults();
     } else if (el.id === "vehicle-status-filter") {
