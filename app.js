@@ -2323,7 +2323,9 @@ function viewSettings() {
 
     <div class="card">
       <h3>👥 Persone con accesso (${state.profiles.length})</h3>
-      <p class="card-sub">Cambia ruolo o disattiva un accesso. Non puoi disattivare te stesso.</p>
+      <p class="card-sub">Cambia ruolo, disattiva un accesso oppure elimina definitivamente un account.
+      Non puoi disattivare né eliminare te stesso.</p>
+      <div id="profiles-result"></div>
       ${state.profiles.length ? `<div class="table-scroll"><table class="list">
         <thead><tr><th>Nome</th><th>Email</th><th>Ruolo</th><th>Stato</th><th>Azioni</th></tr></thead>
         <tbody>${state.profiles.map(profileRowHTML).join("")}</tbody>
@@ -2349,10 +2351,13 @@ function profileRowHTML(profile) {
         ? `<span class="status-pill status-valido">Attivo</span>`
         : `<span class="status-pill status-archiviato">Disattivato</span>`}</td>
       <td>
-        ${profile.is_active
-          ? `<button class="btn btn-ghost btn-sm" data-action="deactivate-profile" data-id="${esc(profile.id)}"
-               ${isSelf ? 'disabled title="Non puoi disattivare te stesso"' : ""}>Disattiva</button>`
-          : `<button class="btn btn-green btn-sm" data-action="activate-profile" data-id="${esc(profile.id)}">Riattiva</button>`}
+        <div class="profile-actions">
+          ${profile.is_active
+            ? `<button class="btn btn-ghost btn-sm" data-action="deactivate-profile" data-id="${esc(profile.id)}"
+                 ${isSelf ? 'disabled title="Non puoi disattivare te stesso"' : ""}>Disattiva</button>`
+            : `<button class="btn btn-green btn-sm" data-action="activate-profile" data-id="${esc(profile.id)}">Riattiva</button>`}
+          ${isSelf ? "" : `<button class="btn btn-red btn-sm" data-action="delete-profile" data-id="${esc(profile.id)}">🗑️ Elimina account</button>`}
+        </div>
       </td>
     </tr>`;
 }
@@ -4142,6 +4147,108 @@ async function setProfileActive(profileId, isActive) {
   }
 }
 
+
+// Eliminazione definitiva account: doppia sicurezza. La finestra mostra
+// chi si sta eliminando e per confermare va digitata la sua email;
+// Annulla/Esc con email scritta chiedono «Chiudere senza salvare?».
+function openDeleteAccount(profileId) {
+  if (!isAdmin()) return;
+  const profile = state.profiles.find((p) => p.id === profileId);
+  if (!profile) { toast("Account non trovato: ricarica la pagina.", "error"); return; }
+  if (state.profile && profile.id === state.profile.id) {
+    toast("Non puoi eliminare il tuo stesso account.", "error");
+    return;
+  }
+  if (profile.role === "admin" && profile.is_active && activeAdminCount() <= 1) {
+    toast("È l'unico amministratore attivo: non può essere eliminato.", "error");
+    return;
+  }
+  const email = String(profile.email || "").trim();
+  openModal(`
+    <h3>🗑️ Eliminare questo account?</h3>
+    <p class="modal-sub">Controlla bene chi stai eliminando:</p>
+    <dl class="detail-grid">
+      <dt>Nome</dt><dd><strong>${esc(profile.full_name || "—")}</strong></dd>
+      <dt>Email</dt><dd>${esc(email || "—")}</dd>
+      <dt>Ruolo</dt><dd>${esc(roleLabel(profile.role))}</dd>
+      <dt>Stato</dt><dd>${profile.is_active ? "Attivo" : "Disattivato"}</dd>
+    </dl>
+    <div class="form-error" role="alert">⚠️ L'accesso di questa persona viene tolto
+      <strong>subito</strong> e l'eliminazione <strong>non si può annullare</strong>.
+      Veicoli e permessi restano nel portale. Se vuoi solo bloccare l'accesso
+      per un po', usa invece «Disattiva».</div>
+    <form id="delete-account-form" data-profile-id="${esc(profile.id)}">
+      <div class="field">
+        <label for="delete-account-email">Per confermare, scrivi l'email della persona</label>
+        <input class="input" id="delete-account-email" type="email" autocomplete="off"
+               placeholder="${esc(email)}" />
+        <div class="hint">Deve essere esattamente: ${esc(email)}</div>
+      </div>
+      <div id="delete-account-error"></div>
+      <div class="btn-row">
+        <button class="btn btn-red" type="submit" id="delete-account-submit" disabled>🗑️ Elimina definitivamente</button>
+        <button class="btn btn-ghost" type="button" data-action="close-modal">Annulla</button>
+      </div>
+    </form>`, false, {
+    onlyIfDirty: true,
+    message: "Hai scritto l'email per confermare l'eliminazione dell'account: " +
+      "chiudendo ora l'account NON viene eliminato.",
+  });
+  const input = document.getElementById("delete-account-email");
+  const submit = document.getElementById("delete-account-submit");
+  if (input && submit) {
+    input.addEventListener("input", () => {
+      submit.disabled = input.value.trim().toLowerCase() !== email.toLowerCase();
+    });
+    input.focus();
+  }
+}
+
+async function deleteAccount(form) {
+  if (!isAdmin()) return;
+  const profileId = form.dataset.profileId;
+  const profile = state.profiles.find((p) => p.id === profileId);
+  const input = document.getElementById("delete-account-email");
+  const submit = document.getElementById("delete-account-submit");
+  const errorBox = document.getElementById("delete-account-error");
+  if (!profile || !input) return;
+  if (input.value.trim().toLowerCase() !== String(profile.email || "").trim().toLowerCase()) {
+    if (errorBox) {
+      errorBox.innerHTML = `<div class="form-error" role="alert">L'email scritta non corrisponde: ` +
+        `per eliminare l'account scrivi esattamente ${esc(profile.email || "")}.</div>`;
+    }
+    return;
+  }
+  if (submit) { submit.disabled = true; submit.textContent = "Eliminazione in corso…"; }
+  if (errorBox) errorBox.innerHTML = "";
+  try {
+    const { data, error } = await state.supabase.functions.invoke("invite-user", {
+      body: { action: "delete_user", user_id: profile.id },
+    });
+    if (error) throw new Error(await inviteErrorMessage(error));
+    if (data && data.error) throw new Error(data.error);
+    const label = profile.full_name
+      ? `${profile.full_name} (${profile.email})` : profile.email;
+    closeModal();
+    toast(`Account eliminato: ${label}.`, "success");
+    await loadData();
+    renderApp();
+    const box = document.getElementById("profiles-result");
+    if (box) {
+      box.innerHTML = `<div class="form-ok">🗑️ Account eliminato definitivamente: ` +
+        `${esc(label)}. Questa persona non può più entrare nel portale.</div>`;
+    }
+  } catch (error) {
+    const message = friendlyError(error);
+    if (errorBox) {
+      errorBox.innerHTML = `<div class="form-error" role="alert">${esc(message)}</div>`;
+    } else {
+      toast(message, "error");
+    }
+    if (submit) { submit.disabled = false; submit.textContent = "🗑️ Elimina definitivamente"; }
+  }
+}
+
 /* --------------------------- Eventi globali --------------------------- */
 
 if (typeof document !== "undefined") {
@@ -4339,6 +4446,9 @@ if (typeof document !== "undefined") {
       case "activate-profile":
         if (isAdmin()) await setProfileActive(el.dataset.id, true);
         break;
+      case "delete-profile":
+        if (isAdmin()) openDeleteAccount(el.dataset.id);
+        break;
     }
   });
 
@@ -4526,6 +4636,8 @@ if (typeof document !== "undefined") {
       if (isAdmin()) await saveNotificationSettings(form);
     } else if (form.id === "invite-form") {
       if (isAdmin()) await inviteUser(form);
+    } else if (form.id === "delete-account-form") {
+      if (isAdmin()) await deleteAccount(form);
     }
   });
 

@@ -225,8 +225,10 @@ chiave **publishable** (pubblica per design): la chiave
 
 Servono due piccole funzioni che girano sui server Supabase:
 
-- **`invite-user`** — invia gli inviti dall'app (richiede la chiave
-  service_role, che non può stare nel frontend).
+- **`invite-user`** — invia gli inviti dall'app ed elimina
+  definitivamente gli account (richiede la chiave service_role, che
+  non può stare nel frontend). Solo amministratore; mai sé stesso,
+  mai l'ultimo amministratore attivo.
 - **`notify-expiries`** — ogni giorno controlla le scadenze e manda le
   email di preavviso tramite Resend.
 
@@ -341,10 +343,14 @@ Da ora in poi si fa tutto dal portale, senza SQL.
    visualizzazione**) e clicca **Invia invito**. Ognuno riceve
    un'email, clicca il link e sceglie la propria password. L'elenco
    di chi ha accesso è nella sezione **Persone con accesso**.
-4. Per togliere l'accesso a qualcuno, **disattiva** il suo profilo
-   (non serve cancellarlo). Nota: non puoi declassare o disattivare
-   **te stesso** — deve farlo un altro amministratore, così non si
-   resta mai senza admin per un clic sbagliato.
+4. Per togliere l'accesso a qualcuno puoi **disattivare** il suo
+   profilo (riattivabile) oppure **eliminare definitivamente
+   l'account** con «🗑️ Elimina account» in **Persone con accesso**:
+   la finestra di conferma mostra nome/email/ruolo e chiede di
+   digitare l'email della persona; l'accesso viene tolto subito e
+   non si può annullare (veicoli e permessi restano). Nota: non puoi
+   declassare, disattivare o eliminare **te stesso**, né eliminare
+   l'ultimo amministratore attivo.
 
 ## Passo 10 — Test completo (fallo prima di invitare tutti)
 

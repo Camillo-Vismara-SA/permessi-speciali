@@ -7,7 +7,9 @@
 // chi chiama sia un amministratore attivo e solo allora invia l'invito.
 //
 // Body atteso dal frontend:
-//   { email, full_name, role: 'admin' | 'manager' | 'viewer' }
+//   Invito:    { email, full_name, role: 'admin' | 'manager' | 'viewer' }
+//   Elimina:   { action: 'delete_user', user_id }  (solo amministratore;
+//              mai sé stesso, mai l'ultimo amministratore attivo)
 //   * 'admin'   = Amministratore: tutto, anche impostazioni e accessi.
 //   * 'manager' = Gestore: veicoli, permessi e file; niente Impostazioni.
 //   * 'viewer'  = Solo visualizzazione (e download dei file).
@@ -117,7 +119,20 @@ Deno.serve(async (req: Request) => {
     })
     : null;
 
-  // 2) Solo un amministratore attivo può invitare.
+  // Dati ricevuti: letti subito solo per sapere l'azione richiesta;
+  // nessuna operazione avviene prima della verifica amministratore.
+  let payload: Record<string, unknown>;
+  try {
+    payload = await req.json();
+  } catch {
+    return errorResponse(
+      "Dati non validi: ricarica la pagina e riprova.",
+      400,
+    );
+  }
+  const action = String(payload.action || "").trim().toLowerCase();
+
+  // 2) Solo un amministratore attivo può invitare o eliminare account.
   let { data: callerProfile, error: callerError } = await admin
     .from("profiles")
     .select("id, role, is_active")
@@ -152,21 +167,125 @@ Deno.serve(async (req: Request) => {
     !callerProfile.is_active
   ) {
     return errorResponse(
-      "Solo l'amministratore può invitare nuovi utenti.",
+      action === "delete_user"
+        ? "Solo l'amministratore può eliminare un account."
+        : "Solo l'amministratore può invitare nuovi utenti.",
       403,
     );
   }
 
-  // 3) Valida i dati ricevuti dal form.
-  let payload: Record<string, unknown>;
-  try {
-    payload = await req.json();
-  } catch {
-    return errorResponse(
-      "Dati non validi: ricarica la pagina e riprova.",
-      400,
-    );
+  // 2b) Eliminazione definitiva di un account (solo amministratore,
+  // già verificato qui sopra). L'utente Auth viene cancellato con la
+  // service role: il profilo sparisce a cascata (FK on delete cascade),
+  // veicoli e permessi restano (created_by diventa null).
+  if (action === "delete_user") {
+    const userId = String(payload.user_id || "").trim();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) {
+      return errorResponse(
+        "Account da eliminare non valido: ricarica la pagina e riprova.",
+        400,
+      );
+    }
+    if (userId === userData.user.id) {
+      return errorResponse(
+        "Non puoi eliminare il tuo stesso account.",
+        403,
+      );
+    }
+
+    // Profilo da eliminare: service role, con ripiego JWT/RLS (l'admin
+    // verificato legge tutti i profili) come per la verifica chiamante.
+    let { data: target, error: targetError } = await admin
+      .from("profiles")
+      .select("id, email, full_name, role, is_active")
+      .eq("id", userId)
+      .maybeSingle();
+    if (targetError) {
+      logServerError("Lettura profilo da eliminare (service role) fallita", targetError);
+      if (callerClient) {
+        const fallback = await callerClient
+          .from("profiles")
+          .select("id, email, full_name, role, is_active")
+          .eq("id", userId)
+          .maybeSingle();
+        if (fallback.error) {
+          logServerError("Lettura profilo da eliminare (JWT/RLS) fallita", fallback.error);
+        } else {
+          target = fallback.data;
+          targetError = null;
+        }
+      }
+    }
+    if (targetError) {
+      return errorResponse(
+        "Impossibile controllare l'account da eliminare. Riprova tra poco.",
+        500,
+      );
+    }
+    if (!target) {
+      return errorResponse(
+        "Questo account non esiste più: ricarica la pagina per aggiornare l'elenco.",
+        404,
+      );
+    }
+
+    // Mai lasciare il portale senza amministratore attivo.
+    if (target.role === "admin" && target.is_active) {
+      let { data: admins, error: adminsError } = await admin
+        .from("profiles")
+        .select("id")
+        .eq("role", "admin")
+        .eq("is_active", true);
+      if (adminsError) {
+        logServerError("Conteggio amministratori (service role) fallito", adminsError);
+        if (callerClient) {
+          const fallback = await callerClient
+            .from("profiles")
+            .select("id")
+            .eq("role", "admin")
+            .eq("is_active", true);
+          if (fallback.error) {
+            logServerError("Conteggio amministratori (JWT/RLS) fallito", fallback.error);
+          } else {
+            admins = fallback.data;
+            adminsError = null;
+          }
+        }
+      }
+      if (adminsError) {
+        return errorResponse(
+          "Impossibile controllare gli amministratori. Riprova tra poco.",
+          500,
+        );
+      }
+      if (!admins || admins.length <= 1) {
+        return errorResponse(
+          "È l'unico amministratore attivo: non può essere eliminato, " +
+            "altrimenti nessuno gestisce più il portale.",
+          403,
+        );
+      }
+    }
+
+    const { error: deleteError } = await admin.auth.admin.deleteUser(userId);
+    if (deleteError) {
+      logServerError("Eliminazione account fallita", deleteError);
+      return errorResponse(
+        "Eliminazione non riuscita. Riprova tra poco; se continua, " +
+          "controlla i Logs della funzione invite-user su Supabase.",
+        502,
+      );
+    }
+    return jsonResponse({
+      ok: true,
+      deleted_user_id: target.id,
+      email: target.email,
+      full_name: target.full_name,
+      role: target.role,
+    });
   }
+
+  // 3) Valida i dati ricevuti dal form di invito.
 
   const email = String(payload.email || "").trim().toLowerCase();
   const fullName = String(payload.full_name || "").trim();
