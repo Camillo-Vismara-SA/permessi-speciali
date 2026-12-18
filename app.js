@@ -903,6 +903,15 @@ function normalizeText(value) {
 }
 
 function isAdmin() { return Boolean(state.profile && state.profile.role === "admin"); }
+// Cronologia: l'amministratore la vede sempre; gestore e solo
+// visualizzazione solo se l'admin ha acceso per loro il flag
+// «🕘 Vede la Cronologia» (profiles.can_view_history, default spento).
+// Prima della migrazione SQL la colonna non c'è: select("*") la lascia
+// undefined e il flag risulta spento, senza rompere il login.
+function canViewHistory() {
+  return Boolean(state.profile && state.profile.is_active &&
+    (state.profile.role === "admin" || state.profile.can_view_history === true));
+}
 // Gestore: gestisce veicoli/permessi/file/OCR come l'admin, ma NON
 // Impostazioni, inviti, ruoli e notifiche (solo amministratore).
 function canEdit() {
@@ -1382,7 +1391,8 @@ function renderApp() {
     ["panoramica", "📋 Panoramica"],
     ["veicoli", "🚛 Veicoli"],
   ];
-  if (isAdmin()) tabs.push(["cronologia", "🕘 Cronologia"], ["impostazioni", "⚙️ Impostazioni"]);
+  if (canViewHistory()) tabs.push(["cronologia", "🕘 Cronologia"]);
+  if (isAdmin()) tabs.push(["impostazioni", "⚙️ Impostazioni"]);
   tabs.push(["profilo", "👤 Profilo"]);
   const activeTab = state.view === "veicolo" ? "veicoli" : state.view;
 
@@ -1428,7 +1438,7 @@ function renderView() {
   switch (state.view) {
     case "veicoli": return isSimpleView() ? viewSimpleVehicles() : viewVehicles();
     case "veicolo": return viewVehicleDetail();
-    case "cronologia": return isAdmin() ? viewActivityLog() : viewPanoramica();
+    case "cronologia": return canViewHistory() ? viewActivityLog() : viewPanoramica();
     case "impostazioni": return isAdmin() ? viewSettings() : viewPanoramica();
     case "profilo": return viewProfile();
     default: return isSimpleView() ? viewSimpleHome() : viewPanoramica();
@@ -1464,14 +1474,14 @@ function vehicleChipsHTML(vehicle) {
 /* ------------------------- Vista semplice ------------------------- */
 
 function simpleQuickActionsHTML() {
-  if (!canEdit() && !isAdmin()) return "";
+  if (!canEdit() && !canViewHistory()) return "";
   return `<div class="simple-actions">
     ${canEdit() ? `
       <button class="btn btn-green simple-action" data-action="scan-permit">📄 Carica permesso e leggi dati</button>
       <button class="btn btn-green simple-action" data-action="scan-bulk">📚 Carica tanti permessi insieme</button>
       <button class="btn btn-primary simple-action" data-action="new-vehicle">➕ Nuovo veicolo</button>` : ""}
-    ${isAdmin() ? `<button class="btn btn-ghost simple-action" data-action="goto" data-view="cronologia">🕘 Cronologia</button>
-      <button class="btn btn-ghost simple-action" data-action="goto" data-view="impostazioni">⚙️ Impostazioni</button>` : ""}
+    ${canViewHistory() ? `<button class="btn btn-ghost simple-action" data-action="goto" data-view="cronologia">🕘 Cronologia</button>` : ""}
+    ${isAdmin() ? `<button class="btn btn-ghost simple-action" data-action="goto" data-view="impostazioni">⚙️ Impostazioni</button>` : ""}
   </div>`;
 }
 
@@ -1926,12 +1936,14 @@ function permitCardHTML(permit, isArchived) {
     </article>`;
 }
 
-/* --------------------- Cronologia eventi (solo admin) ---------------------
+/* ------------------------- Cronologia eventi ---------------------------
    La pagina legge public.activity_log, scritta dai trigger lato database
-   (supabase/migrazione-cronologia.sql). Finché la migrazione non è stata
-   eseguita su Supabase, la pagina lo dice chiaramente senza rompere il
-   resto del portale. Gestore e visualizzatore non vedono la voce e la
-   RLS impedisce comunque la lettura. */
+   (supabase/migrazione-cronologia.sql). La vede l'amministratore sempre,
+   gestore e visualizzatore solo con il flag can_view_history acceso
+   dall'admin (supabase/migrazione-cronologia-flag.sql); la RLS applica
+   la stessa regola nel database. Finché le migrazioni non sono state
+   eseguite su Supabase, la pagina lo dice chiaramente senza rompere il
+   resto del portale. */
 
 const ACTIVITY_PAGE_SIZE = 100;
 
@@ -1946,7 +1958,7 @@ const ACTIVITY_FIELD_LABELS = {
   other_derogations: "Altre deroghe", file_name: "Nome file",
   file_changed: "File allegato", status: "Stato",
   email: "Email", full_name: "Nome e cognome", role: "Ruolo",
-  is_active: "Accesso attivo",
+  is_active: "Accesso attivo", can_view_history: "Vede la Cronologia",
   enabled: "Notifiche attive", warning_days: "Preavvisi (giorni)",
   recipients: "Email destinatari", orange_threshold_days: "Soglia arancione (giorni)",
   expired_reminders_enabled: "Promemoria scaduti",
@@ -1986,6 +1998,11 @@ function activityVerb(entry) {
     return { icon: "✅", label: "ha riattivato l'accesso di", cls: "restore" };
   }
   if (changed.role) return { icon: "🔑", label: "ha cambiato il ruolo di", cls: "update" };
+  if (changed.can_view_history) {
+    return changed.can_view_history.new === true
+      ? { icon: "🕘", label: "ha dato accesso alla Cronologia a", cls: "update" }
+      : { icon: "🕘", label: "ha tolto l'accesso alla Cronologia a", cls: "update" };
+  }
   return { icon: "✏️", label: "ha modificato", cls: "update" };
 }
 
@@ -2140,7 +2157,7 @@ function isActivityTableMissing(error) {
 // tipo/sezione e la ricerca vanno anche al database, così "Carica altri"
 // continua nella stessa selezione.
 async function loadActivityLog(reset = true) {
-  if (!isAdmin() || !state.supabase) return;
+  if (!canViewHistory() || !state.supabase) return;
   const act = state.activity;
   if (act.loading) return;
   act.loading = true;
@@ -2202,8 +2219,10 @@ function viewActivityLog() {
     <div class="page-head">
       <div>
         <h2>🕘 Cronologia eventi</h2>
-        <p class="lead">Solo tu come amministratore vedi questa pagina: chi ha creato,
-        modificato o eliminato veicoli, permessi, profili e impostazioni, dal più recente.</p>
+        <p class="lead">${isAdmin()
+          ? "La vedi tu come amministratore e le persone a cui hai acceso «🕘 Vede la Cronologia» in Impostazioni."
+          : "L'amministratore ti ha dato accesso a questa pagina."}
+        Chi ha creato, modificato o eliminato veicoli, permessi, profili e impostazioni, dal più recente.</p>
       </div>
       <span class="head-actions">
         <button class="btn btn-ghost" data-action="activity-refresh">🔄 Aggiorna</button>
@@ -2328,11 +2347,13 @@ function viewSettings() {
 
     <div class="card">
       <h3>👥 Persone con accesso (${state.profiles.length})</h3>
-      <p class="card-sub">Cambia ruolo, disattiva un accesso oppure elimina definitivamente un account.
+      <p class="card-sub">Cambia ruolo, decidi chi vede la 🕘 Cronologia, disattiva un accesso oppure
+      elimina definitivamente un account. Gli amministratori vedono la Cronologia sempre; per gestori e
+      solo visualizzazione la accendi tu persona per persona (di partenza è spenta per tutti).
       Non puoi disattivare né eliminare te stesso.</p>
       <div id="profiles-result"></div>
       ${state.profiles.length ? `<div class="table-scroll"><table class="list">
-        <thead><tr><th>Nome</th><th>Email</th><th>Ruolo</th><th>Stato</th><th>Azioni</th></tr></thead>
+        <thead><tr><th>Nome</th><th>Email</th><th>Ruolo</th><th>🕘 Vede la Cronologia</th><th>Stato</th><th>Azioni</th></tr></thead>
         <tbody>${state.profiles.map(profileRowHTML).join("")}</tbody>
       </table></div>` : emptyHTML("Nessun profilo trovato.")}
     </div>`;
@@ -2352,6 +2373,14 @@ function profileRowHTML(profile) {
           <option value="admin" ${profile.role === "admin" ? "selected" : ""}>Amministratore</option>
         </select>
       </td>
+      <td>${profile.role === "admin"
+        ? `<span class="history-flag-always" title="Gli amministratori vedono la Cronologia sempre">🕘 sempre</span>`
+        : `<label class="switch history-flag-switch" title="Decidi se ${esc(profile.full_name || profile.email || "questa persona")} vede la Cronologia">
+             <input type="checkbox" data-profile-history="${esc(profile.id)}"
+                    ${profile.can_view_history === true ? "checked" : ""}
+                    aria-label="Vede la Cronologia: ${esc(profile.full_name || profile.email || "profilo")}" />
+             <span class="switch-track" aria-hidden="true"></span>
+           </label>`}</td>
       <td>${profile.is_active
         ? `<span class="status-pill status-valido">Attivo</span>`
         : `<span class="status-pill status-archiviato">Disattivato</span>`}</td>
@@ -4180,6 +4209,32 @@ async function changeProfileRole(profileId, newRole, selectEl) {
   }
 }
 
+// Flag «🕘 Vede la Cronologia»: lo decide solo l'amministratore, salva
+// subito. Se la colonna non esiste ancora (migrazione non eseguita),
+// messaggio chiaro invece dell'errore tecnico.
+async function setProfileHistory(profileId, enabled, checkboxEl) {
+  const profile = state.profiles.find((p) => p.id === profileId);
+  if (!profile) return;
+  const name = profile.full_name || profile.email || "Questa persona";
+  try {
+    const { error } = await state.supabase.from("profiles")
+      .update({ can_view_history: Boolean(enabled) }).eq("id", profileId);
+    if (error) throw error;
+    profile.can_view_history = Boolean(enabled);
+    toast(enabled
+      ? `${name} ora vede la 🕘 Cronologia.`
+      : `${name} non vede più la 🕘 Cronologia.`, "success");
+  } catch (error) {
+    if (checkboxEl) checkboxEl.checked = profile.can_view_history === true;
+    const text = `${error && error.code ? error.code : ""} ${error && error.message ? error.message : ""}`;
+    if (/can_view_history|PGRST204|42703|schema cache/i.test(text)) {
+      toast("Prima va eseguita la migrazione su Supabase (migrazione-cronologia-flag.sql): poi l'interruttore funzionerà.", "error");
+    } else {
+      toast(friendlyError(error), "error");
+    }
+  }
+}
+
 async function setProfileActive(profileId, isActive) {
   const profile = state.profiles.find((p) => p.id === profileId);
   if (!profile) return;
@@ -4343,15 +4398,15 @@ if (typeof document !== "undefined") {
         state.view = el.dataset.view;
         renderApp();
         window.scrollTo({ top: 0 });
-        if (state.view === "cronologia" && isAdmin() && !state.activity.loaded) {
+        if (state.view === "cronologia" && canViewHistory() && !state.activity.loaded) {
           loadActivityLog(true);
         }
         break;
       case "activity-refresh":
-        if (isAdmin()) loadActivityLog(true);
+        if (canViewHistory()) loadActivityLog(true);
         break;
       case "activity-more":
-        if (isAdmin()) loadActivityLog(false);
+        if (canViewHistory()) loadActivityLog(false);
         break;
       case "open-vehicle":
         state.selectedVehicleId = el.dataset.id;
@@ -4656,6 +4711,8 @@ if (typeof document !== "undefined") {
       if (wrap) wrap.hidden = el.value !== "new";
     } else if (el.dataset && el.dataset.profileRole) {
       if (isAdmin()) await changeProfileRole(el.dataset.profileRole, el.value, el);
+    } else if (el.dataset && el.dataset.profileHistory) {
+      if (isAdmin()) await setProfileHistory(el.dataset.profileHistory, el.checked, el);
     }
   });
 

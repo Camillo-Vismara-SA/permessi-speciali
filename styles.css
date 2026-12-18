@@ -774,7 +774,7 @@ table.list tr.row-inactive td { color: var(--muted); }
   .simple-permit-top .status-pill { display: none; }
 }
 
-/* ---------- Cronologia eventi (solo amministratore) ---------- */
+/* ---------- Cronologia eventi (admin + flag per profilo) ---------- */
 .activity-timeline { display: grid; gap: 10px; margin-top: 6px; }
 .activity-entry {
   display: flex; gap: 12px; align-items: flex-start;
@@ -804,3 +804,7 @@ table.list tr.row-inactive td { color: var(--muted); }
 
 .test-email-row { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-top:16px; }
 .test-email-row .hint { flex:1; min-width:220px; }
+
+/* Flag «Vede la Cronologia» in Impostazioni → Persone con accesso */
+.history-flag-switch { vertical-align: middle; }
+.history-flag-always { font-weight: 600; white-space: nowrap; }

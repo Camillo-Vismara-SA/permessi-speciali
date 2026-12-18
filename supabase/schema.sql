@@ -54,6 +54,9 @@ create table if not exists public.profiles (
   full_name  text default '',
   role       text not null default 'viewer' check (role in ('admin', 'manager', 'viewer')),
   is_active  boolean not null default true,
+  -- Flag «Vede la Cronologia»: lo accende solo l'amministratore,
+  -- persona per persona. Default spento (anche per i nuovi inviti).
+  can_view_history boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -143,6 +146,7 @@ alter table public.profiles
   add column if not exists full_name text default '',
   add column if not exists role text not null default 'viewer',
   add column if not exists is_active boolean not null default true,
+  add column if not exists can_view_history boolean not null default false,
   add column if not exists created_at timestamptz not null default now(),
   add column if not exists updated_at timestamptz not null default now();
 
@@ -276,12 +280,29 @@ as $$
   );
 $$;
 
+-- Chi può leggere la Cronologia oltre all'admin: profilo attivo con il
+-- flag can_view_history acceso dall'amministratore.
+create or replace function public.can_view_history()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid() and is_active and can_view_history
+  );
+$$;
+
 revoke all on function public.is_admin() from public, anon;
 revoke all on function public.is_manager() from public, anon;
 revoke all on function public.is_active_user() from public, anon;
+revoke all on function public.can_view_history() from public, anon;
 grant execute on function public.is_admin() to authenticated;
 grant execute on function public.is_manager() to authenticated;
 grant execute on function public.is_active_user() to authenticated;
+grant execute on function public.can_view_history() to authenticated;
 
 -- ----------------------------------------------------------------------------
 -- Trigger: updated_at automatico
@@ -381,6 +402,9 @@ begin
     end if;
     if new.is_active is distinct from old.is_active then
       raise exception 'Non puoi disattivare il tuo stesso profilo: chiedi a un altro amministratore.';
+    end if;
+    if new.can_view_history is distinct from old.can_view_history then
+      raise exception 'Non puoi decidere da solo se vedi la Cronologia: lo decide un amministratore.';
     end if;
   end if;
   return new;
@@ -594,13 +618,15 @@ create policy notification_log_insert_admin on public.notification_log
   with check (public.is_admin());
 
 -- ----------------------------------------------------------------------------
--- Cronologia eventi (solo amministratore)
+-- Cronologia eventi (admin sempre + flag per profilo)
 -- Tabella activity_log + trigger lato database su veicoli, permessi,
 -- profili e impostazioni notifiche: ogni creazione/modifica/eliminazione
--- viene registrata con chi l'ha fatta. Lettura solo admin attivo,
+-- viene registrata con chi l'ha fatta. Lettura: admin attivo oppure
+-- profilo attivo con can_view_history = true (flag deciso dall'admin);
 -- nessuna scrittura da client (scrive solo il trigger security definer).
 -- Su un database già esistente si attiva con
--- supabase/migrazione-cronologia.sql (stesso contenuto).
+-- supabase/migrazione-cronologia.sql e il flag con
+-- supabase/migrazione-cronologia-flag.sql (stesso contenuto).
 -- ----------------------------------------------------------------------------
 
 -- Helper amministratore (già presente: ricreato identico per sicurezza).
@@ -725,7 +751,7 @@ begin
                       'axle_load_t','other_derogations','notes','file_name','status'];
   elsif tg_table_name = 'profiles' then
     v_entity := 'profile';
-    v_fields := array['email','full_name','role','is_active'];
+    v_fields := array['email','full_name','role','is_active','can_view_history'];
   else
     v_entity := 'notification_settings';
     v_fields := array['enabled','warning_days','recipients',
@@ -856,6 +882,11 @@ begin
           'Accesso di ' || v_label || v_extra || ' disattivato'
         when (v_old ->> 'is_active') = 'false' and (v_new ->> 'is_active') = 'true' then
           'Accesso di ' || v_label || v_extra || ' riattivato'
+        when (v_old ->> 'can_view_history') is distinct from (v_new ->> 'can_view_history') then
+          case when (v_new ->> 'can_view_history') = 'true'
+            then 'Accesso alla Cronologia dato a ' || v_label || v_extra
+            else 'Accesso alla Cronologia tolto a ' || v_label || v_extra
+          end
         when (v_old ->> 'role') is distinct from (v_new ->> 'role') then
           'Ruolo di ' || v_label || v_extra || ' cambiato: ' ||
           case v_old ->> 'role'
@@ -920,7 +951,8 @@ create trigger trg_notification_settings_activity_log
   for each row execute function public.log_activity();
 
 -- ----------------------------------------------------------------------------
--- Sicurezza: lettura SOLO amministratore attivo.
+-- Sicurezza: lettura amministratore attivo oppure profilo attivo con
+-- flag can_view_history acceso dall'amministratore.
 -- Nessun insert/update/delete da client: scrive solo il trigger
 -- (security definer), così la cronologia non si può falsificare.
 -- ----------------------------------------------------------------------------
@@ -931,9 +963,10 @@ revoke all on public.activity_log from anon, public, authenticated;
 grant select on public.activity_log to authenticated;
 
 drop policy if exists activity_log_select_admin on public.activity_log;
-create policy activity_log_select_admin on public.activity_log
+drop policy if exists activity_log_select on public.activity_log;
+create policy activity_log_select on public.activity_log
   for select to authenticated
-  using (public.is_admin());
+  using (public.is_admin() or public.can_view_history());
 
 -- ----------------------------------------------------------------------------
 -- Storage: bucket PRIVATO "permit-files" per i file dei permessi e le

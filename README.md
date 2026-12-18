@@ -17,9 +17,14 @@ Accesso **solo su invito**, con tre ruoli:
 - **Solo visualizzazione** — vede veicoli, permessi e scadenze e può
   aprire i file, ma non può modificare niente.
 
-## Cronologia eventi (solo amministratore)
+## Cronologia eventi
 
-La voce **🕘 Cronologia** la vede solo l'amministratore: registra chi ha
+La voce **🕘 Cronologia** la vede sempre l'amministratore. Per gestori e
+solo visualizzazione decide lui persona per persona con l'interruttore
+**«🕘 Vede la Cronologia»** in Impostazioni → 👥 Persone con accesso
+(di partenza spento per tutti; su un portale già attivo va prima
+eseguita una volta `supabase/migrazione-cronologia-flag.sql` in
+Supabase → SQL Editor → Run). La Cronologia registra chi ha
 creato, modificato o eliminato veicoli, permessi, profili e impostazioni
 notifiche, con data/ora, ricerca e filtri. La registrazione avviene nel
 database (trigger), così anche le eliminazioni restano nella storia e
