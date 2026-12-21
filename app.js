@@ -95,7 +95,8 @@ if (typeof module !== "undefined" && module.exports) {
   module.exports = { daysUntil, permitStatus, todayZurichISO, parseCivilDate, parsePermitText,
     bulkPlateKey, classifyBulkRows, bulkSummary, serializeBulkDraft, deserializeBulkDraft, matchBulkFiles,
     activityVerb, activityEntityLabel, activityActorLabel, formatActivityDateTime,
-    activityDetailLines, activityMatches };
+    activityDetailLines, activityMatches,
+    routeHashFor, parseRouteHash, isPortalHistoryEntry, sameHistoryScreen };
 }
 /* ============================================================================
    Lettura automatica GRATUITA dei permessi (OCR nel browser).
@@ -972,6 +973,363 @@ function simpleViewToggleHTML(extraClass = "") {
           </button>`;
 }
 
+
+/* ---------------- Navigazione e tasto Indietro ----------------
+   History API della SPA: ogni schermata principale è una voce nella
+   cronologia del browser (hash leggero #/veicoli, #/veicolo/<id>...),
+   così il tasto Indietro di Android/browser torna al passaggio
+   precedente dentro il portale invece di uscire dal sito.
+
+   Sotto la prima schermata c'è una voce «sentinella»: Indietro dalla
+   schermata iniziale arriva lì e il portale chiede «Vuoi uscire dal
+   sito?» (Resta / Esci) invece di uscire subito.
+
+   Le finestre modali NON creano voci: se Indietro viene premuto con
+   una finestra aperta, la voce corrente viene ripristinata e la
+   finestra si chiude rispettando la protezione anti-chiusura
+   («Chiudere senza salvare?»); se l'utente resta, la cronologia è
+   già a posto. Filtri e ricerca non creano voci. */
+
+const HISTORY_VIEWS = ["panoramica", "veicoli", "veicolo", "cronologia", "impostazioni", "profilo"];
+
+function routeHashFor(view, vehicleId) {
+  if (view === "veicolo" && vehicleId) return `#/veicolo/${encodeURIComponent(vehicleId)}`;
+  return `#/${HISTORY_VIEWS.includes(view) ? view : "panoramica"}`;
+}
+
+// Solo i nostri hash (#/...): l'hash di invito/reset Supabase
+// (#access_token=...&type=invite) non viene mai interpretato come rotta.
+function parseRouteHash(hash) {
+  const match = /^#\/(panoramica|veicoli|cronologia|impostazioni|profilo)$/.exec(hash || "");
+  if (match) return { view: match[1], vehicleId: null };
+  const vehicle = /^#\/veicolo\/([^/]+)$/.exec(hash || "");
+  if (vehicle) {
+    try { return { view: "veicolo", vehicleId: decodeURIComponent(vehicle[1]) }; }
+    catch (e) { return { view: "veicoli", vehicleId: null }; }
+  }
+  return null;
+}
+
+function isPortalHistoryEntry(entry) {
+  return Boolean(entry && entry.ps === 1 && ["view", "exit", "login"].includes(entry.kind));
+}
+
+function sameHistoryScreen(a, b) {
+  return Boolean(a && b && a.kind === "view" && b.kind === "view"
+    && a.view === b.view
+    && (a.vehicleId || null) === (b.vehicleId || null)
+    && Boolean(a.simple) === Boolean(b.simple));
+}
+
+let historyReady = false;
+let historyCurrentEntry = null;
+let historySeq = 0;
+let exitConfirmOpen = false;
+let exitingSite = false;
+
+function historyBaseUrl() {
+  return window.location.pathname + window.location.search;
+}
+function historyUrlForEntry(entry) {
+  if (!entry || entry.kind !== "view") return historyBaseUrl();
+  return historyBaseUrl() + routeHashFor(entry.view, entry.vehicleId);
+}
+function makeViewEntry(view, vehicleId, simple) {
+  historySeq += 1;
+  return {
+    ps: 1, kind: "view", view,
+    vehicleId: view === "veicolo" ? (vehicleId || null) : null,
+    simple: Boolean(simple), scroll: 0, seq: historySeq,
+  };
+}
+function pushHistoryEntry(entry) {
+  window.history.pushState(entry, "", historyUrlForEntry(entry));
+  historyCurrentEntry = entry;
+}
+function replaceHistoryEntry(entry) {
+  window.history.replaceState(entry, "", historyUrlForEntry(entry));
+  historyCurrentEntry = entry;
+}
+
+// Schermate non consentite per il ruolo (o veicolo inesistente)
+// ricadono su una schermata valida, anche arrivando da Indietro/Avanti
+// o da un link diretto.
+function validatedView(view, vehicleId, trustVehicle = false) {
+  if (!HISTORY_VIEWS.includes(view)) return { view: "panoramica", vehicleId: null };
+  if (view === "impostazioni" && !isAdmin()) return { view: "panoramica", vehicleId: null };
+  if (view === "cronologia" && !canViewHistory()) return { view: "panoramica", vehicleId: null };
+  if (view === "veicolo") {
+    if (!vehicleId) return { view: "veicoli", vehicleId: null };
+    if (!trustVehicle && state.vehicles.length && !vehicleById(vehicleId)) {
+      return { view: "veicoli", vehicleId: null };
+    }
+    return { view, vehicleId };
+  }
+  return { view, vehicleId: null };
+}
+
+function applyHistoryEntry(entry, { render = true, replaceAdjusted = true } = {}) {
+  const target = validatedView(entry.view, entry.vehicleId);
+  state.view = target.view;
+  state.selectedVehicleId = target.vehicleId;
+  if (typeof entry.simple === "boolean") setSimpleView(entry.simple);
+  historyCurrentEntry = { ...entry, view: target.view, vehicleId: target.vehicleId };
+  if (replaceAdjusted && historyReady
+      && (target.view !== entry.view || target.vehicleId !== (entry.vehicleId || null))) {
+    replaceHistoryEntry(historyCurrentEntry);
+  }
+  if (render) {
+    renderApp();
+    window.scrollTo({ top: entry.scroll || 0 });
+  }
+  if (target.view === "cronologia" && canViewHistory() && !state.activity.loaded) {
+    loadActivityLog(true);
+  }
+  return historyCurrentEntry;
+}
+
+// Da chiamare quando l'utente è dentro il portale (profilo attivo).
+// - Ricarica pagina: la voce corrente è già nostra, la si adotta e si
+//   ripristina la schermata, senza toccare il resto della cronologia.
+// - Primo ingresso / link diretto / dopo login o impostazione password:
+//   la voce iniziale diventa la sentinella di uscita e sopra si spinge
+//   la prima schermata (da hash #/... se presente e valida).
+function initHistoryNavigation() {
+  if (typeof window === "undefined" || historyReady) return;
+  try { window.history.scrollRestoration = "manual"; } catch (e) { /* non supportato */ }
+  const current = window.history.state;
+  if (isPortalHistoryEntry(current) && current.kind === "view") {
+    historySeq = Math.max(historySeq, current.seq || 0);
+    const applied = applyHistoryEntry(current, { render: false });
+    if (applied.view !== current.view || applied.vehicleId !== current.vehicleId) {
+      replaceHistoryEntry(applied);
+    }
+    historyReady = true;
+    return;
+  }
+  if (isPortalHistoryEntry(current) && current.kind === "exit") {
+    // Ricarica proprio sulla sentinella (conferma uscita aperta):
+    // la sentinella resta sotto, sopra torna la schermata iniziale.
+    historySeq = Math.max(historySeq, current.seq || 0);
+    const target = validatedView(state.view, state.selectedVehicleId);
+    state.view = target.view;
+    state.selectedVehicleId = target.vehicleId;
+    pushHistoryEntry(makeViewEntry(target.view, target.vehicleId, isSimpleView()));
+    historyReady = true;
+    return;
+  }
+  const fromHash = parseRouteHash(window.location.hash || "");
+  const target = validatedView(
+    fromHash ? fromHash.view : state.view,
+    fromHash ? fromHash.vehicleId : state.selectedVehicleId);
+  state.view = target.view;
+  state.selectedVehicleId = target.vehicleId;
+  historySeq += 1;
+  window.history.replaceState(
+    { ps: 1, kind: "exit", seq: historySeq }, "", historyBaseUrl());
+  pushHistoryEntry(makeViewEntry(target.view, target.vehicleId, isSimpleView()));
+  historyReady = true;
+}
+
+// Cambio schermata principale: una voce in cronologia, mai doppioni
+// per la stessa schermata (re-render, filtri e ricerca non passano di qui).
+function navigateTo(view, vehicleId = null, opts = {}) {
+  const target = validatedView(view, vehicleId, Boolean(opts.trustVehicle));
+  const simple = opts.simple !== undefined ? Boolean(opts.simple) : isSimpleView();
+  const sameScreen = state.view === target.view
+    && (target.view !== "veicolo" || state.selectedVehicleId === target.vehicleId)
+    && simple === isSimpleView();
+  if (sameScreen && !opts.force) {
+    if (opts.render !== false) {
+      renderApp();
+      window.scrollTo({ top: 0 });
+    }
+    return;
+  }
+  if (historyReady && historyCurrentEntry && typeof window !== "undefined") {
+    // Ricorda lo scorrimento della schermata che si lascia.
+    replaceHistoryEntry({ ...historyCurrentEntry, scroll: window.scrollY || 0 });
+  }
+  state.view = target.view;
+  state.selectedVehicleId = target.vehicleId;
+  if (opts.simple !== undefined) setSimpleView(simple);
+  const entry = makeViewEntry(target.view, target.vehicleId, simple);
+  if (historyReady && typeof window !== "undefined") pushHistoryEntry(entry);
+  else historyCurrentEntry = entry;
+  if (opts.render !== false) {
+    renderApp();
+    window.scrollTo({ top: 0 });
+  }
+  if (target.view === "cronologia" && canViewHistory() && !state.activity.loaded) {
+    loadActivityLog(true);
+  }
+}
+
+// Ripristina la voce della schermata corrente dopo un Indietro
+// intercettato (finestra aperta, dati non salvati, conferma uscita):
+// la cronologia torna com'era, senza desincronizzarsi.
+function restoreCurrentHistoryEntry() {
+  if (!historyCurrentEntry) return;
+  const entry = { ...historyCurrentEntry, seq: ++historySeq };
+  pushHistoryEntry(entry);
+}
+
+function resetHistoryForLogout() {
+  historyReady = false;
+  exitConfirmOpen = false;
+  exitingSite = false;
+  const overlay = typeof document !== "undefined"
+    ? document.getElementById("exit-overlay") : null;
+  if (overlay) overlay.remove();
+  if (typeof window !== "undefined") {
+    historySeq += 1;
+    window.history.replaceState(
+      { ps: 1, kind: "login", seq: historySeq }, "", historyBaseUrl());
+  }
+  historyCurrentEntry = null;
+}
+
+// Conferma di uscita dalla schermata iniziale, in stile portale.
+function askExitConfirm() {
+  if (exitConfirmOpen) return;
+  exitConfirmOpen = true;
+  const overlay = document.createElement("div");
+  overlay.className = "modal-backdrop confirm-backdrop";
+  overlay.id = "exit-overlay";
+  overlay.innerHTML = `
+    <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="exit-title">
+      <h3 id="exit-title">Vuoi uscire dal sito?</h3>
+      <p class="modal-sub">Sei alla schermata iniziale del portale: con Indietro esci dal sito.</p>
+      <div class="btn-row">
+        <button class="btn btn-primary" type="button" id="exit-stay">Resta</button>
+        <button class="btn btn-red" type="button" id="exit-leave">Esci</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+  const stay = () => {
+    exitConfirmOpen = false;
+    overlay.remove();
+  };
+  overlay.querySelector("#exit-stay").addEventListener("click", stay);
+  overlay.querySelector("#exit-leave").addEventListener("click", () => {
+    exitConfirmOpen = false;
+    overlay.remove();
+    exitSite();
+  });
+  // Click fuori dalla conferma = resta, mai uscita a sorpresa.
+  overlay.addEventListener("click", (event) => {
+    if (event.target === overlay) stay();
+  });
+  overlay.querySelector("#exit-stay").focus();
+}
+
+// Uscita vera: indietro oltre la sentinella. Se il portale è stato
+// aperto direttamente (nessuna pagina prima nella scheda), alcuni
+// browser non permettono di uscire via codice: in quel caso, dopo i
+// tentativi con la cronologia, si lascia il sito con una pagina vuota
+// invece di restare intrappolati nella conferma.
+function exitSite() {
+  exitingSite = true;
+  pageFormDirty = "";
+  window.history.go(-2);
+  setTimeout(() => {
+    if (!exitingSite) return;
+    window.history.back();
+    setTimeout(() => {
+      if (!exitingSite) return;
+      window.history.back();
+      setTimeout(() => {
+        if (exitingSite) window.location.replace("about:blank");
+      }, 350);
+    }, 350);
+  }, 350);
+}
+
+async function handlePopState(event) {
+  const entry = event.state;
+  if (exitingSite) {
+    // Uscita confermata in corso: se siamo atterrati sulla sentinella,
+    // si continua indietro senza chiedere di nuovo.
+    if (isPortalHistoryEntry(entry) && entry.kind === "exit") window.history.back();
+    return;
+  }
+  // Fuori dal portale (login, impostazione password da link invito):
+  // nessuna conferma di uscita e nessuna schermata da ripristinare.
+  if (!state.session || !state.profile || !state.profile.is_active
+      || state.needsPasswordSetup) {
+    if (isPortalHistoryEntry(entry) && entry.kind === "exit") {
+      window.history.back();
+    } else if (isPortalHistoryEntry(entry) && entry.kind === "view") {
+      historySeq += 1;
+      window.history.replaceState(
+        { ps: 1, kind: "login", seq: historySeq }, "", historyBaseUrl());
+    }
+    return;
+  }
+  if (!historyReady) return;
+
+  // Indietro con la conferma di uscita aperta: si resta nella
+  // conferma, ripristinando la schermata iniziale sopra la sentinella.
+  if (exitConfirmOpen) {
+    if (!isPortalHistoryEntry(entry) || entry.kind === "exit") {
+      restoreCurrentHistoryEntry();
+    }
+    return;
+  }
+  // Indietro con «Chiudere senza salvare?» aperta: vale come «resta».
+  if (confirmOverlayResolve) {
+    restoreCurrentHistoryEntry();
+    const overlay = document.getElementById("confirm-overlay");
+    if (overlay) overlay.click();
+    return;
+  }
+  // Finestra aperta: Indietro chiude prima la finestra, con la solita
+  // protezione anti-chiusura. La voce corrente viene ripristinata
+  // subito: se l'utente sceglie di restare, non si è perso niente.
+  if ($modalRoot && $modalRoot.innerHTML) {
+    restoreCurrentHistoryEntry();
+    if (confirmModalResolve) {
+      closeModal();
+      confirmModalResolve(false);
+      return;
+    }
+    await requestCloseModal();
+    return;
+  }
+  // Sentinella (o voce estranea sotto la prima schermata): conferma
+  // di uscita, con la schermata iniziale già ripristinata sopra.
+  if (!isPortalHistoryEntry(entry) || entry.kind === "exit") {
+    restoreCurrentHistoryEntry();
+    askExitConfirm();
+    return;
+  }
+  if (entry.kind === "login") {
+    restoreCurrentHistoryEntry();
+    return;
+  }
+  // Doppione della schermata corrente (creato ripristinando dopo un
+  // Indietro intercettato): si salta, nella stessa direzione.
+  if (sameHistoryScreen(entry, historyCurrentEntry)
+      && entry.seq !== (historyCurrentEntry && historyCurrentEntry.seq)) {
+    if ((entry.seq || 0) < (historyCurrentEntry.seq || 0)) window.history.back();
+    else window.history.forward();
+    return;
+  }
+  // Modulo in pagina non salvato: conferma prima di cambiare schermata.
+  if (pageFormDirty) {
+    const target = entry;
+    restoreCurrentHistoryEntry();
+    const discard = await askDiscardConfirm(
+      `Hai modificato ${pageFormDirty} e non hai salvato: cambiando sezione le modifiche andranno perse.`);
+    if (!discard) return;
+    pageFormDirty = "";
+    const applied = applyHistoryEntry(target, { replaceAdjusted: false });
+    pushHistoryEntry({ ...applied, seq: ++historySeq });
+    return;
+  }
+  applyHistoryEntry(entry);
+}
+
 function orangeThreshold() {
   const n = Number(state.settings && state.settings.orange_threshold_days);
   return Number.isFinite(n) && n >= 0 ? n : DEFAULT_ORANGE_THRESHOLD;
@@ -1124,6 +1482,7 @@ async function init() {
     state.session = session;
     if (session && !wasLogged) await loadAndRender();
     if (!session && wasLogged) {
+      resetHistoryForLogout();
       state.profile = null;
       state.vehicles = [];
       state.permits = [];
@@ -1151,6 +1510,7 @@ async function loadAndRender() {
   if (state.needsPasswordSetup) { renderSetPassword(); return; }
   if (!state.profile) { renderNoProfile(); return; }
   if (!state.profile.is_active) { renderInactive(); return; }
+  initHistoryNavigation();
   renderApp();
 }
 
@@ -2837,7 +3197,7 @@ async function saveVehicleForm(form) {
 
     closeModal();
     toast(vehicleId ? "Veicolo aggiornato." : "Veicolo aggiunto.", "success");
-    if (!vehicleId) { state.view = "veicolo"; state.selectedVehicleId = saved.id; }
+    if (!vehicleId) navigateTo("veicolo", saved.id, { render: false, trustVehicle: true });
     await refresh();
   } catch (error) {
     toast(friendlyError(error), "error");
@@ -3479,8 +3839,7 @@ async function saveScanConfirmForm() {
     pendingScan = null;
     closeModal();
     toast(createdVehicleId ? "Veicolo e permesso salvati." : "Permesso salvato sul veicolo.", "success");
-    state.view = "veicolo";
-    state.selectedVehicleId = vehicleId;
+    navigateTo("veicolo", vehicleId, { render: false, trustVehicle: true });
     await refresh();
   } catch (error) {
     if (uploadedPath) await removeFromBucket(uploadedPath).catch(() => {});
@@ -4728,12 +5087,7 @@ if (typeof document !== "undefined") {
         window.location.reload();
         break;
       case "goto":
-        state.view = el.dataset.view;
-        renderApp();
-        window.scrollTo({ top: 0 });
-        if (state.view === "cronologia" && canViewHistory() && !state.activity.loaded) {
-          loadActivityLog(true);
-        }
+        navigateTo(el.dataset.view);
         break;
       case "activity-refresh":
         if (canViewHistory()) loadActivityLog(true);
@@ -4742,19 +5096,15 @@ if (typeof document !== "undefined") {
         if (canViewHistory()) loadActivityLog(false);
         break;
       case "open-vehicle":
-        state.selectedVehicleId = el.dataset.id;
-        state.view = "veicolo";
-        renderApp();
-        window.scrollTo({ top: 0 });
+        navigateTo("veicolo", el.dataset.id);
         break;
       case "panoramica-filter":
         state.panoramicaFilter = el.dataset.filter;
         renderApp();
         break;
       case "toggle-simple":
-        setSimpleView(!isSimpleView());
-        renderApp();
-        window.scrollTo({ top: 0 });
+        navigateTo(state.view, state.selectedVehicleId,
+          { simple: !isSimpleView(), force: true });
         break;
       case "simple-filter":
         state.simpleFilter = state.simpleFilter === el.dataset.filter ? "tutti" : el.dataset.filter;
@@ -4762,6 +5112,7 @@ if (typeof document !== "undefined") {
         break;
       case "logout":
         await state.supabase.auth.signOut();
+        resetHistoryForLogout();
         state.profile = null;
         state.session = null;
         state.authMode = "login";
@@ -4873,9 +5224,7 @@ if (typeof document !== "undefined") {
         if (!bulkState || !bulkState.rows.some((r) => !r.saved)) clearBulkDraft();
         bulkState = null;
         closeModal();
-        state.view = "veicoli";
-        renderApp();
-        window.scrollTo({ top: 0 });
+        navigateTo("veicoli");
         break;
       }
       case "edit-permit": {
@@ -4927,8 +5276,17 @@ if (typeof document !== "undefined") {
     }
   });
 
+  window.addEventListener("popstate", (event) => {
+    handlePopState(event).catch(() => { /* navigazione già coerente */ });
+  });
+
   document.addEventListener("keydown", async (event) => {
     if (event.key !== "Escape") return;
+    if (exitConfirmOpen) {
+      const stay = document.getElementById("exit-stay");
+      if (stay) stay.click();
+      return;
+    }
     if (confirmOverlayResolve) {
       const overlay = document.getElementById("confirm-overlay");
       if (overlay) overlay.click(); // click fuori dalla conferma = resta

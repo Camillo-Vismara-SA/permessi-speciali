@@ -17,6 +17,19 @@ Accesso **solo su invito**, con tre ruoli:
 - **Solo visualizzazione** — vede veicoli, permessi e scadenze e può
   aprire i file, ma non può modificare niente.
 
+## Tasto Indietro (telefono e browser)
+
+Il tasto **Indietro** di Android/browser indietreggia di un passaggio
+dentro il portale (scheda veicolo → elenco → panoramica, impostazioni
+→ panoramica…) invece di uscire dal sito; anche **Avanti** funziona.
+Con una finestra aperta (modifica, caricamento, lettura automatica),
+Indietro chiude prima la finestra, chiedendo «Chiudere senza
+salvare?» se ci sono dati non salvati. Alla schermata iniziale, dove
+non si può più indietreggiare, Indietro chiede **«Vuoi uscire dal
+sito?»** con scelta **Resta / Esci**. Filtri e ricerca non creano
+passaggi. L'indirizzo mostra la schermata (es. `#/veicoli`), così la
+ricarica pagina resta sulla stessa schermata.
+
 ## Cronologia eventi
 
 La voce **🕘 Cronologia** la vede sempre l'amministratore. Per gestori e
