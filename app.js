@@ -1353,12 +1353,12 @@ function statusPill(status) {
   return `<span class="status-pill status-${esc(status)}">${esc(statusLabel(status))}</span>`;
 }
 
-// "scade oggi" / "tra 3 giorni" / "scaduto da 5 giorni"
+// "scade oggi" / "validità 281 giorni" / "scaduto da 5 giorni"
 function daysLabel(days) {
   if (days === null || days === undefined) return "";
   if (days === 0) return "scade oggi";
-  if (days === 1) return "scade domani";
-  if (days > 1) return `tra ${days} giorni`;
+  if (days === 1) return "validità 1 giorno";
+  if (days > 1) return `validità ${days} giorni`;
   if (days === -1) return "scaduto ieri";
   return `scaduto da ${Math.abs(days)} giorni`;
 }
