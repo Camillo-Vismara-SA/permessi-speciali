@@ -123,6 +123,53 @@ create table if not exists public.vehicle_documents (
 create index if not exists vehicle_documents_vehicle_idx
   on public.vehicle_documents (vehicle_id, name);
 
+-- Libro tecnico: PDF tecnici grandi (fino a 50 MB) con ricerca parole
+-- chiave. File nel bucket privato permit-files sotto technical-books/;
+-- indice di ricerca una riga per pagina (testo estratto nel browser).
+-- Su database esistenti si attiva con
+-- supabase/migrazione-libro-tecnico.sql (stesso contenuto).
+create table if not exists public.technical_books (
+  id          uuid primary key default gen_random_uuid(),
+  title       text not null default '',
+  file_path   text not null,
+  file_name   text not null default '',
+  file_size   bigint,
+  page_count  integer,
+  has_text    boolean not null default false,
+  created_by  uuid references public.profiles (id) on delete set null,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+
+create table if not exists public.technical_book_pages (
+  id             bigint generated always as identity primary key,
+  book_id        uuid not null references public.technical_books (id) on delete cascade,
+  page_number    integer not null,
+  page_text      text not null default '',
+  page_text_norm text not null default '',
+  unique (book_id, page_number)
+);
+
+create index if not exists technical_books_title_idx
+  on public.technical_books (title);
+
+create index if not exists technical_book_pages_book_idx
+  on public.technical_book_pages (book_id, page_number);
+
+create index if not exists technical_book_pages_fts_idx
+  on public.technical_book_pages
+  using gin (to_tsvector('italian', page_text));
+
+do $$
+begin
+  create extension if not exists pg_trgm;
+  create index if not exists technical_book_pages_norm_trgm_idx
+    on public.technical_book_pages
+    using gin (page_text_norm gin_trgm_ops);
+exception when others then
+  raise notice 'pg_trgm non disponibile: indice trigrammi saltato';
+end $$;
+
 -- Riga unica (id = 1) con le impostazioni delle notifiche di scadenza.
 create table if not exists public.notification_settings (
   id                    integer primary key check (id = 1),
@@ -254,7 +301,8 @@ create unique index if not exists notification_log_unique_idx
 -- Impostazioni di notifica di partenza (preavvisi 30/14/7/3 giorni,
 -- nessun destinatario finché l'admin non li inserisce nell'app).
 insert into public.notification_settings (id) values (1)
-on conflict (id) do nothing;
+on conflict (id) do update
+  set file_size_limit = excluded.file_size_limit;
 
 -- ----------------------------------------------------------------------------
 -- Funzioni helper (security definer: leggono profiles senza ricorsione RLS)
@@ -342,7 +390,7 @@ $$;
 do $$
 declare t text;
 begin
-  foreach t in array array['profiles','vehicles','permits','vehicle_documents','notification_settings']
+  foreach t in array array['profiles','vehicles','permits','vehicle_documents','technical_books','notification_settings']
   loop
     execute format('drop trigger if exists trg_%s_updated_at on public.%I', t, t);
     execute format(
@@ -470,6 +518,11 @@ create trigger trg_permits_created_by
 drop trigger if exists trg_vehicle_documents_created_by on public.vehicle_documents;
 create trigger trg_vehicle_documents_created_by
   before insert on public.vehicle_documents
+  for each row execute function public.set_created_by();
+
+drop trigger if exists trg_technical_books_created_by on public.technical_books;
+create trigger trg_technical_books_created_by
+  before insert on public.technical_books
   for each row execute function public.set_created_by();
 
 -- ----------------------------------------------------------------------------
@@ -645,6 +698,60 @@ create policy vehicle_documents_delete_editor on public.vehicle_documents
   for delete to authenticated
   using (public.is_manager());
 
+-- technical_books / technical_book_pages (libro tecnico): lettura per
+-- gli utenti attivi (cerca e apre anche il solo visualizzazione),
+-- scrittura admin o gestore attivo.
+alter table public.technical_books enable row level security;
+alter table public.technical_book_pages enable row level security;
+
+revoke all on public.technical_books from anon, public;
+revoke all on public.technical_book_pages from anon, public;
+grant select, insert, update, delete on public.technical_books to authenticated;
+grant select, insert, update, delete on public.technical_book_pages to authenticated;
+grant usage, select on sequence public.technical_book_pages_id_seq to authenticated;
+
+drop policy if exists technical_books_select on public.technical_books;
+create policy technical_books_select on public.technical_books
+  for select to authenticated
+  using (public.is_active_user());
+
+drop policy if exists technical_books_insert_editor on public.technical_books;
+create policy technical_books_insert_editor on public.technical_books
+  for insert to authenticated
+  with check (public.is_manager());
+
+drop policy if exists technical_books_update_editor on public.technical_books;
+create policy technical_books_update_editor on public.technical_books
+  for update to authenticated
+  using (public.is_manager())
+  with check (public.is_manager());
+
+drop policy if exists technical_books_delete_editor on public.technical_books;
+create policy technical_books_delete_editor on public.technical_books
+  for delete to authenticated
+  using (public.is_manager());
+
+drop policy if exists technical_book_pages_select on public.technical_book_pages;
+create policy technical_book_pages_select on public.technical_book_pages
+  for select to authenticated
+  using (public.is_active_user());
+
+drop policy if exists technical_book_pages_insert_editor on public.technical_book_pages;
+create policy technical_book_pages_insert_editor on public.technical_book_pages
+  for insert to authenticated
+  with check (public.is_manager());
+
+drop policy if exists technical_book_pages_update_editor on public.technical_book_pages;
+create policy technical_book_pages_update_editor on public.technical_book_pages
+  for update to authenticated
+  using (public.is_manager())
+  with check (public.is_manager());
+
+drop policy if exists technical_book_pages_delete_editor on public.technical_book_pages;
+create policy technical_book_pages_delete_editor on public.technical_book_pages
+  for delete to authenticated
+  using (public.is_manager());
+
 -- notification_settings: lettura per gli utenti attivi (la soglia
 -- "arancione" serve anche ai viewer per colorare le scadenze),
 -- modifica solo admin.
@@ -712,7 +819,7 @@ create table if not exists public.activity_log (
   actor_name  text default '',
   actor_role  text default '',
   action      text not null check (action in ('insert', 'update', 'delete')),
-  entity      text not null check (entity in ('vehicle', 'permit', 'vehicle_document', 'profile', 'notification_settings')),
+  entity      text not null check (entity in ('vehicle', 'permit', 'vehicle_document', 'technical_book', 'profile', 'notification_settings')),
   entity_id   text default '',
   summary     text default '',
   details     jsonb not null default '{}'::jsonb
@@ -734,7 +841,7 @@ alter table public.activity_log
 alter table public.activity_log drop constraint if exists activity_log_entity_check;
 alter table public.activity_log
   add constraint activity_log_entity_check
-  check (entity in ('vehicle', 'permit', 'vehicle_document', 'profile', 'notification_settings'));
+  check (entity in ('vehicle', 'permit', 'vehicle_document', 'technical_book', 'profile', 'notification_settings'));
 
 create index if not exists activity_log_created_at_idx
   on public.activity_log (created_at desc);
@@ -812,6 +919,9 @@ begin
   elsif tg_table_name = 'vehicle_documents' then
     v_entity := 'vehicle_document';
     v_fields := array['vehicle_id','name','file_name','file_size','mime_type'];
+  elsif tg_table_name = 'technical_books' then
+    v_entity := 'technical_book';
+    v_fields := array['title','file_name','file_size','page_count','has_text'];
   elsif tg_table_name = 'profiles' then
     v_entity := 'profile';
     v_fields := array['email','full_name','role','is_active','can_view_history'];
@@ -841,7 +951,7 @@ begin
     end if;
   end loop;
   -- Cambio file/foto: si registra che è cambiato, senza il percorso.
-  if tg_table_name in ('permits', 'vehicle_documents')
+  if tg_table_name in ('permits', 'vehicle_documents', 'technical_books')
      and (v_old ->> 'file_path') is distinct from (v_new ->> 'file_path') then
     v_changed := v_changed || jsonb_build_object('file_changed',
       jsonb_build_object('old', v_old ->> 'file_path' is not null,
@@ -952,6 +1062,16 @@ begin
         else 'modificata'
       end;
 
+  elsif v_entity = 'technical_book' then
+    v_label := coalesce(nullif(v_row ->> 'title', ''),
+                        nullif(v_row ->> 'file_name', ''), 'Libro tecnico');
+    v_summary := 'Libro tecnico «' || v_label || '» ' ||
+      case
+        when tg_op = 'INSERT' then 'aggiunto'
+        when tg_op = 'DELETE' then 'eliminato'
+        else 'modificato'
+      end;
+
   elsif v_entity = 'profile' then
     v_label := coalesce(nullif(v_row ->> 'full_name', ''),
                         nullif(v_row ->> 'email', ''), 'Utente');
@@ -1021,7 +1141,7 @@ $$;
 
 revoke all on function public.log_activity() from public, anon, authenticated;
 
--- Trigger su veicoli, permessi, schede tecniche, profili e impostazioni notifiche.
+-- Trigger su veicoli, permessi, schede tecniche, libri tecnici, profili e impostazioni notifiche.
 drop trigger if exists trg_vehicles_activity_log on public.vehicles;
 create trigger trg_vehicles_activity_log
   after insert or update or delete on public.vehicles
@@ -1035,6 +1155,11 @@ create trigger trg_permits_activity_log
 drop trigger if exists trg_vehicle_documents_activity_log on public.vehicle_documents;
 create trigger trg_vehicle_documents_activity_log
   after insert or update or delete on public.vehicle_documents
+  for each row execute function public.log_activity();
+
+drop trigger if exists trg_technical_books_activity_log on public.technical_books;
+create trigger trg_technical_books_activity_log
+  after insert or update or delete on public.technical_books
   for each row execute function public.log_activity();
 
 drop trigger if exists trg_profiles_activity_log on public.profiles;
@@ -1071,7 +1196,10 @@ create policy activity_log_select on public.activity_log
 --   vehicles/<vehicle_id>/photo-...        (foto del veicolo)
 --   vehicles/<vehicle_id>/permits/...      (file del permesso, PDF/foto)
 --   vehicles/<vehicle_id>/documents/...    (schede tecniche, PDF/foto)
--- Limiti: max 20 MB per file, solo PDF e immagini.
+--   technical-books/...                    (libri tecnici, PDF)
+-- Limiti: max 50 MB per file (massimo piano gratuito, serve per il
+-- libro tecnico; permessi e schede tecniche restano max 20 MB
+-- nell'interfaccia), solo PDF e immagini.
 -- Il bucket non è pubblico: i file si leggono solo da loggati, tramite
 -- download o URL firmati a tempo (signed URL) generati dall'app.
 -- ----------------------------------------------------------------------------
@@ -1081,7 +1209,7 @@ values (
   'permit-files',
   'permit-files',
   false,
-  20971520, -- 20 MB
+  52428800, -- 50 MB
   array[
     'application/pdf',
     'image/jpeg',

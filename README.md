@@ -38,7 +38,7 @@ solo visualizzazione decide lui persona per persona con l'interruttore
 (di partenza spento per tutti; su un portale già attivo va prima
 eseguita una volta `supabase/migrazione-cronologia-flag.sql` in
 Supabase → SQL Editor → Run). La Cronologia registra chi ha
-creato, modificato o eliminato veicoli, permessi, schede tecniche, profili e impostazioni
+creato, modificato o eliminato veicoli, permessi, schede tecniche, libri tecnici, profili e impostazioni
 notifiche, con data/ora, ricerca e filtri. La registrazione avviene nel
 database (trigger), così anche le eliminazioni restano nella storia e
 nessuno può modificare la cronologia dall'app. Su un portale già attivo
@@ -60,6 +60,34 @@ permessi. Su un portale già attivo va accesa una volta eseguendo
 `supabase/migrazione-schede-tecniche.sql` in Supabase → SQL Editor →
 Run; finché non è attiva, la sezione lo segnala e il resto del portale
 funziona normalmente.
+
+## Libro tecnico con ricerca parole chiave
+
+Nel menu principale c'è la sezione **📖 Libro tecnico** (vista completa e
+vista semplice): libri/documenti tecnici PDF grandi, separati da veicoli
+e permessi, con una **barra di ricerca grande** per cercare parole chiave
+dentro il file. I risultati mostrano numero di pagina e frase con la
+parola evidenziata; toccando un risultato il PDF si apre proprio a
+quella pagina. La ricerca non distingue maiuscole e accenti e può
+cercare in tutti i libri o in uno solo.
+
+Amministratore e gestore caricano (PDF **massimo 50 MB**, limite del
+piano gratuito Supabase: un PDF più grande va prima compresso o diviso),
+rinominano ed eliminano; solo visualizzazione cerca e apre. All'upload
+il browser estrae il testo pagina per pagina (pdf.js, gratis, sul
+dispositivo) e crea l'indice di ricerca: per un libro grande può
+volerci qualche minuto, lasciare la finestra visibile. Se il PDF è una
+**scansione senza testo**, il libro si carica e si apre comunque, ma la
+ricerca parole non funziona finché il PDF non contiene testo vero.
+
+I file stanno nel bucket privato `permit-files` sotto
+`technical-books/` e si aprono con URL firmata a tempo (60 secondi).
+Su un portale già attivo la sezione va accesa una volta eseguendo
+`supabase/migrazione-libro-tecnico.sql` in Supabase → SQL Editor → Run
+(crea le tabelle `technical_books`/`technical_book_pages`, alza il
+limite bucket a 50 MB e aggiunge la Cronologia dei libri); finché non
+è attiva, la sezione lo segnala e il resto del portale funziona
+normalmente. Permessi e schede tecniche restano con limite 20 MB.
 
 ## Caricare tanti permessi insieme
 

@@ -24,6 +24,7 @@ const LOGO_SYMBOL_DATA_URI = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMgA
 const STORAGE_BUCKET = "permit-files";
 const DEFAULT_ORANGE_THRESHOLD = 30;
 const DEFAULT_WARNING_DAYS = [30, 14, 7, 3];
+const BOOK_MAX_BYTES = 50 * 1024 * 1024; // libro tecnico: 50 MB (52428800 byte, max piano gratuito)
 
 /* ============================================================================
    Logica date pura (testabile anche con Node, senza browser).
@@ -96,7 +97,9 @@ if (typeof module !== "undefined" && module.exports) {
     bulkPlateKey, classifyBulkRows, bulkSummary, serializeBulkDraft, deserializeBulkDraft, matchBulkFiles,
     activityVerb, activityEntityLabel, activityActorLabel, formatActivityDateTime,
     activityDetailLines, activityMatches,
-    routeHashFor, parseRouteHash, isPortalHistoryEntry, sameHistoryScreen };
+    routeHashFor, parseRouteHash, isPortalHistoryEntry, sameHistoryScreen,
+    BOOK_MAX_BYTES, bookFileTooBig, normalizeBookText, bookSearchTerms,
+    bookSnippetHTML, isBooksTableMissing };
 }
 /* ============================================================================
    Lettura automatica GRATUITA dei permessi (OCR nel browser).
@@ -837,6 +840,14 @@ const state = {
   documents: [],            // schede tecniche/documenti veicolo (senza scadenza)
   documentsMissing: false,  // true finché la migrazione schede tecniche non è eseguita
   documentsError: "",
+  books: [],                // libri tecnici (PDF grandi con ricerca parole)
+  booksMissing: false,      // true finché la migrazione libro tecnico non è eseguita
+  booksError: "",
+  bookSearch: "",
+  bookSearchBookId: "tutti",
+  bookResults: [],
+  bookSearched: false,
+  bookSearchBusy: false,
   settings: {               // notification_settings (singleton id=1)
     id: 1,
     enabled: true,
@@ -845,7 +856,7 @@ const state = {
     orange_threshold_days: DEFAULT_ORANGE_THRESHOLD,
     expired_reminders_enabled: true,
   },
-  view: "panoramica",       // panoramica | veicoli | veicolo | cronologia | impostazioni | profilo
+  view: "panoramica",       // panoramica | veicoli | veicolo | libro-tecnico | cronologia | impostazioni | profilo
   activity: {               // cronologia eventi (solo admin, caricata su richiesta)
     items: [], loaded: false, loading: false, missing: false, error: "",
     hasMore: false, search: "", actionFilter: "tutti", entityFilter: "tutti",
@@ -990,7 +1001,7 @@ function simpleViewToggleHTML(extraClass = "") {
    («Chiudere senza salvare?»); se l'utente resta, la cronologia è
    già a posto. Filtri e ricerca non creano voci. */
 
-const HISTORY_VIEWS = ["panoramica", "veicoli", "veicolo", "cronologia", "impostazioni", "profilo"];
+const HISTORY_VIEWS = ["panoramica", "veicoli", "veicolo", "libro-tecnico", "cronologia", "impostazioni", "profilo"];
 
 function routeHashFor(view, vehicleId) {
   if (view === "veicolo" && vehicleId) return `#/veicolo/${encodeURIComponent(vehicleId)}`;
@@ -1000,7 +1011,7 @@ function routeHashFor(view, vehicleId) {
 // Solo i nostri hash (#/...): l'hash di invito/reset Supabase
 // (#access_token=...&type=invite) non viene mai interpretato come rotta.
 function parseRouteHash(hash) {
-  const match = /^#\/(panoramica|veicoli|cronologia|impostazioni|profilo)$/.exec(hash || "");
+  const match = /^#\/(panoramica|veicoli|libro-tecnico|cronologia|impostazioni|profilo)$/.exec(hash || "");
   if (match) return { view: match[1], vehicleId: null };
   const vehicle = /^#\/veicolo\/([^/]+)$/.exec(hash || "");
   if (vehicle) {
@@ -1375,6 +1386,195 @@ function documentsOfVehicle(vehicleId) {
     .sort((a, b) => String(a.name || a.file_name || "").localeCompare(String(b.name || b.file_name || ""), "it"));
 }
 
+/* ------------------------- Libro tecnico -------------------------
+   PDF tecnici grandi (fino a 50 MB, limite piano gratuito Supabase)
+   con ricerca parole chiave dentro il testo. All'upload il browser
+   estrae il testo pagina per pagina con pdf.js e lo salva nell'indice
+   (technical_book_pages); la ricerca interroga quell'indice e apre il
+   PDF alla pagina giusta. Se il PDF è una scansione senza testo, il
+   libro si carica e si apre comunque, ma la ricerca non può trovare
+   parole (OCR di un libro intero nel browser non è realistico).
+   Tabelle: supabase/migrazione-libro-tecnico.sql; file nel bucket
+   privato permit-files sotto technical-books/. Admin e gestore
+   caricano/rinominano/eliminano; solo visualizzazione cerca e apre. */
+
+
+function bookFileTooBig(size) {
+  return Number(size) > BOOK_MAX_BYTES;
+}
+
+// Testo normalizzato per la ricerca: minuscolo e senza accenti, così
+// «qualita» trova «qualità». Stessa normalizzazione in indice e query.
+function normalizeBookText(value) {
+  return normalizeText(value).replace(/\s+/g, " ").trim();
+}
+
+function bookSearchTerms(query) {
+  return normalizeBookText(query).split(" ").filter((w) => w.length >= 2);
+}
+
+function isBooksTableMissing(error) {
+  const text = `${error && error.code ? error.code : ""} ${error && error.message ? error.message : ""}`;
+  return /42P01|PGRST205|technical_books.*(does not exist|not.*schema cache)|technical_book_pages.*(does not exist|not.*schema cache)|relation .* does not exist/i.test(text);
+}
+
+// Anteprima frase attorno alla prima parola trovata, con evidenziazione.
+// Lavora sul testo originale; la posizione si cerca sul testo
+// normalizzato (stessa lunghezza per lettere accentate comuni).
+function bookSnippetHTML(pageText, query) {
+  const text = String(pageText || "").replace(/\s+/g, " ").trim();
+  if (!text) return "";
+  const terms = bookSearchTerms(query);
+  const norm = normalizeText(text);
+  let pos = -1;
+  let term = "";
+  for (const t of terms) {
+    const i = norm.indexOf(t);
+    if (i >= 0 && (pos < 0 || i < pos)) { pos = i; term = t; }
+  }
+  if (pos < 0) {
+    const cut = text.slice(0, 220);
+    return esc(cut) + (text.length > 220 ? "…" : "");
+  }
+  const start = Math.max(0, pos - 90);
+  const end = Math.min(text.length, pos + term.length + 130);
+  let snippet = text.slice(start, end);
+  // Evidenzia tutte le parole cercate presenti nell'anteprima.
+  for (const t of terms) {
+    const pattern = new RegExp(`(${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi");
+    // Evidenziazione sul testo già escapato: le parole sono alfanumeriche
+    // normalizzate, ma nel testo originale possono avere accenti/maiuscole:
+    // si cerca quindi con una regex tollerante costruita lettera per lettera.
+    const tolerant = t.split("").map((ch) => {
+      const variants = { a: "[aàáâä]", e: "[eèéêë]", i: "[iìíîï]", o: "[oòóôö]", u: "[uùúûü]", c: "[cç]", n: "[nñ]" };
+      return variants[ch] || ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }).join("");
+    snippet = snippet.replace(new RegExp(`(${tolerant})`, "gi"), "\u0001$1\u0002");
+    void pattern;
+  }
+  return (start > 0 ? "…" : "")
+    + esc(snippet).replaceAll("\u0001", "<mark>").replaceAll("\u0002", "</mark>")
+    + (end < text.length ? "…" : "");
+}
+
+function bookById(id) { return state.books.find((b) => b.id === id) || null; }
+
+function bookCardHTML(book) {
+  const admin = canEdit(); // admin o gestore
+  const metaBits = [];
+  if (book.file_name && book.file_name !== book.title) metaBits.push(book.file_name);
+  if (book.file_size) metaBits.push(fmtFileSize(book.file_size));
+  if (book.page_count) metaBits.push(`${book.page_count} pagine`);
+  if (book.created_at) metaBits.push(`Caricato il ${fmtDate(String(book.created_at).slice(0, 10))}`);
+  metaBits.push(book.has_text
+    ? "🔎 Ricerca parole attiva"
+    : "⚠️ Senza testo: ricerca parole non disponibile (scansione)");
+  return `
+    <article class="document-card">
+      <div class="document-card-main">
+        <div class="document-card-title">📖 ${esc(book.title || book.file_name || "Libro tecnico")}</div>
+        <div class="document-card-meta">${esc(metaBits.join(" · "))}</div>
+      </div>
+      <div class="document-card-actions">
+        <button class="btn btn-ghost btn-sm" data-action="open-book-file" data-id="${esc(book.id)}">📄 Apri PDF</button>
+        ${admin ? `
+          <button class="btn btn-ghost btn-sm" data-action="rename-book" data-id="${esc(book.id)}">✏️ Rinomina</button>
+          <button class="btn btn-ghost btn-sm" data-action="delete-book" data-id="${esc(book.id)}">🗑️ Elimina</button>` : ""}
+      </div>
+    </article>`;
+}
+
+function bookResultsHTML() {
+  if (state.bookSearchBusy) return `<p class="hint">Cerco nel libro tecnico…</p>`;
+  if (!state.bookSearched) {
+    return `<p class="hint">Scrivi una parola chiave qui sopra: ti mostro le pagine dove compare, con la frase evidenziata. Tocca un risultato e il PDF si apre proprio a quella pagina.</p>`;
+  }
+  const query = state.bookSearch.trim();
+  if (!state.bookResults.length) {
+    return emptyHTML(`Nessun risultato per «${query}». Prova con una parola più corta o controlla l'ortografia.`);
+  }
+  const total = state.bookResults.length;
+  return `
+    <p class="book-results-count"><strong>${total}</strong> ${total === 1 ? "pagina trovata" : "pagine trovate"} per «${esc(query)}»${total >= 100 ? " (prime 100)" : ""}</p>
+    <div class="book-results">
+      ${state.bookResults.map((row) => {
+        const book = bookById(row.book_id);
+        return `
+        <button type="button" class="book-result"
+                data-action="open-book-page" data-id="${esc(row.book_id)}" data-page="${esc(row.page_number)}">
+          <span class="book-result-head">
+            <strong>📖 ${esc(book ? (book.title || book.file_name) : "Libro tecnico")}</strong>
+            <span class="book-result-page">Pagina ${esc(row.page_number)}</span>
+          </span>
+          <span class="book-result-snippet">${bookSnippetHTML(row.page_text, query)}</span>
+        </button>`;
+      }).join("")}
+    </div>`;
+}
+
+function refreshBookResults() {
+  const box = document.getElementById("book-results");
+  if (box) box.innerHTML = bookResultsHTML();
+}
+
+function viewTechnicalBooks() {
+  const admin = canEdit(); // admin o gestore
+  if (state.booksMissing) {
+    return `
+      <div class="page-head"><div>
+        <h2>📖 Libro tecnico</h2>
+        <p class="lead">PDF tecnici grandi con ricerca delle parole chiave dentro il file.</p>
+      </div></div>
+      <div class="card">
+        <h3>Sezione da accendere</h3>
+        <p class="card-sub">La sezione è pronta nel portale, ma va accesa una volta
+        sola su Supabase con un passaggio SQL (migrazione-libro-tecnico.sql).
+        Finché non è attiva, il resto del portale funziona normalmente.</p>
+      </div>`;
+  }
+  const bookOptions = [
+    `<option value="tutti" ${state.bookSearchBookId === "tutti" ? "selected" : ""}>Tutti i libri</option>`,
+    ...state.books.map((b) =>
+      `<option value="${esc(b.id)}" ${state.bookSearchBookId === b.id ? "selected" : ""}>${esc(b.title || b.file_name || "Libro tecnico")}</option>`),
+  ].join("");
+  return `
+    <div class="page-head">
+      <div>
+        <h2>📖 Libro tecnico</h2>
+        <p class="lead">Cerca una parola chiave dentro i PDF tecnici e apri subito la pagina giusta.</p>
+      </div>
+      ${admin ? `<span class="head-actions">
+        <button class="btn btn-primary" data-action="add-book">➕ Carica libro tecnico (PDF)</button>
+      </span>` : ""}
+    </div>
+
+    <div class="card book-search-card">
+      <div class="field">
+        <label for="book-search">🔎 Cerca parola chiave nel libro tecnico</label>
+        <input class="input book-search-input" id="book-search" type="search" autocomplete="off"
+               placeholder="Es. coppia di serraggio, stabilizzatori, errore E42…"
+               value="${esc(state.bookSearch)}" />
+      </div>
+      <div class="book-search-row">
+        <div class="field">
+          <label for="book-search-book">Libro</label>
+          <select class="input" id="book-search-book">${bookOptions}</select>
+        </div>
+        <button class="btn btn-primary book-search-btn" type="button" data-action="book-search-run">🔎 Cerca</button>
+      </div>
+      <div id="book-results">${bookResultsHTML()}</div>
+    </div>
+
+    <div class="card">
+      <h3>Libri tecnici caricati (${state.books.length})</h3>
+      ${state.booksError ? emptyHTML(`Non riesco a leggere i libri tecnici: ${state.booksError}`) : ""}
+      ${state.books.length ? state.books.map(bookCardHTML).join("")
+        : emptyHTML("Nessun libro tecnico caricato." + (admin
+            ? " Caricalo con «Carica libro tecnico»: PDF fino a 50 MB. Se il tuo PDF è più grande va prima compresso."
+            : ""))}
+    </div>`;
+}
+
 function isDocumentsTableMissing(error) {
   const text = `${error && error.code ? error.code : ""} ${error && error.message ? error.message : ""}`;
   return /42P01|PGRST205|vehicle_documents.*(does not exist|not.*schema cache)|relation .* does not exist/i.test(text);
@@ -1486,6 +1686,10 @@ async function init() {
       state.profile = null;
       state.vehicles = [];
       state.permits = [];
+      state.documents = [];
+      state.books = [];
+      state.bookResults = [];
+      state.bookSearched = false;
       signedUrlCache.clear();
       renderLogin();
     }
@@ -1518,12 +1722,13 @@ async function loadData() {
   const sb = state.supabase;
   const userId = state.session.user.id;
 
-  const [profileRes, vehiclesRes, permitsRes, settingsRes, documentsRes] = await Promise.all([
+  const [profileRes, vehiclesRes, permitsRes, settingsRes, documentsRes, booksRes] = await Promise.all([
     sb.from("profiles").select("*").eq("id", userId).maybeSingle(),
     sb.from("vehicles").select("*").order("name"),
     sb.from("permits").select("*").order("expiry_date"),
     sb.from("notification_settings").select("*").eq("id", 1).maybeSingle(),
     sb.from("vehicle_documents").select("*").order("name"),
+    sb.from("technical_books").select("*").order("title"),
   ]);
   for (const res of [profileRes, vehiclesRes, permitsRes]) {
     if (res.error) throw res.error;
@@ -1542,6 +1747,16 @@ async function loadData() {
     state.documents = documentsRes.data || [];
     state.documentsMissing = false;
     state.documentsError = "";
+  }
+  // Libro tecnico: stessa regola, tabella assente non blocca il portale.
+  if (booksRes.error) {
+    state.books = [];
+    state.booksMissing = isBooksTableMissing(booksRes.error);
+    state.booksError = state.booksMissing ? "" : friendlyError(booksRes.error);
+  } else {
+    state.books = booksRes.data || [];
+    state.booksMissing = false;
+    state.booksError = "";
   }
   // Le impostazioni servono a tutti per la soglia arancione; se la lettura
   // non è consentita si usano i valori di default senza bloccare il portale.
@@ -1782,9 +1997,11 @@ function renderApp() {
   const tabs = simple ? [
     ["panoramica", "🏠 Inizio"],
     ["veicoli", "🚛 Veicoli"],
+    ["libro-tecnico", "📖 Libro tecnico"],
   ] : [
     ["panoramica", "📋 Panoramica"],
     ["veicoli", "🚛 Veicoli"],
+    ["libro-tecnico", "📖 Libro tecnico"],
   ];
   if (canViewHistory()) tabs.push(["cronologia", "🕘 Cronologia"]);
   if (isAdmin()) tabs.push(["impostazioni", "⚙️ Impostazioni"]);
@@ -1833,6 +2050,7 @@ function renderView() {
   switch (state.view) {
     case "veicoli": return isSimpleView() ? viewSimpleVehicles() : viewVehicles();
     case "veicolo": return viewVehicleDetail();
+    case "libro-tecnico": return viewTechnicalBooks();
     case "cronologia": return canViewHistory() ? viewActivityLog() : viewPanoramica();
     case "impostazioni": return isAdmin() ? viewSettings() : viewPanoramica();
     case "profilo": return viewProfile();
@@ -1869,8 +2087,8 @@ function vehicleChipsHTML(vehicle) {
 /* ------------------------- Vista semplice ------------------------- */
 
 function simpleQuickActionsHTML() {
-  if (!canEdit() && !canViewHistory()) return "";
   return `<div class="simple-actions">
+    <button class="btn btn-ghost simple-action" data-action="goto" data-view="libro-tecnico">📖 Libro tecnico</button>
     ${canEdit() ? `
       <button class="btn btn-green simple-action" data-action="scan-permit">📄 Carica permesso e leggi dati</button>
       <button class="btn btn-green simple-action" data-action="scan-bulk">📚 Carica tanti permessi insieme</button>
@@ -2418,6 +2636,7 @@ const ACTIVITY_FIELD_LABELS = {
   enabled: "Notifiche attive", warning_days: "Preavvisi (giorni)",
   recipients: "Email destinatari", orange_threshold_days: "Soglia arancione (giorni)",
   expired_reminders_enabled: "Promemoria scaduti",
+  title: "Titolo", page_count: "Pagine", has_text: "Testo ricercabile",
 };
 
 function activityEntityLabel(entity) {
@@ -2425,6 +2644,7 @@ function activityEntityLabel(entity) {
     vehicle: "Veicolo",
     permit: "Permesso",
     vehicle_document: "Scheda tecnica",
+    technical_book: "Libro tecnico",
     profile: "Profilo",
     notification_settings: "Impostazioni",
   }[entity] || entity || "";
@@ -2671,6 +2891,7 @@ function viewActivityLog() {
     ["vehicle", "🚛 Veicoli"],
     ["permit", "📄 Permessi"],
     ["vehicle_document", "📐 Schede tecniche"],
+    ["technical_book", "📖 Libro tecnico"],
     ["profile", "👤 Profili"],
     ["notification_settings", "⚙️ Impostazioni"],
   ].map(([value, label]) => `<option value="${value}" ${act.entityFilter === value ? "selected" : ""}>${label}</option>`).join("");
@@ -2681,7 +2902,7 @@ function viewActivityLog() {
         <p class="lead">${isAdmin()
           ? "La vedi tu come amministratore e le persone a cui hai acceso «🕘 Vede la Cronologia» in Impostazioni."
           : "L'amministratore ti ha dato accesso a questa pagina."}
-        Chi ha creato, modificato o eliminato veicoli, permessi, schede tecniche, profili e impostazioni, dal più recente.</p>
+        Chi ha creato, modificato o eliminato veicoli, permessi, schede tecniche, libri tecnici, profili e impostazioni, dal più recente.</p>
       </div>
       <span class="head-actions">
         <button class="btn btn-ghost" data-action="activity-refresh">🔄 Aggiorna</button>
@@ -2939,11 +3160,13 @@ function openModal(html, wide = false, guard = null) {
 let bulkBusy = false;
 let scanBusy = false;
 let documentsBusy = false;
+let bookBusy = false;
 
 function modalBusyMessage() {
   if (bulkBusy) return "Aspetta: lettura o salvataggio in corso. La finestra resta aperta; puoi annullare la lettura con il pulsante nella finestra.";
   if (scanBusy) return "Aspetta: lettura del permesso in corso. La finestra resta aperta finché non finisce.";
   if (documentsBusy) return "Aspetta: caricamento schede tecniche in corso. La finestra resta aperta finché non finisce.";
+  if (bookBusy) return "Aspetta: caricamento e indicizzazione del libro tecnico in corso. Lascia la finestra visibile finché non finisce.";
   return "";
 }
 
@@ -4660,6 +4883,340 @@ async function deleteDocument(documentId) {
   }
 }
 
+/* ------------------- Libro tecnico: azioni ------------------- */
+
+let bookUpload = null; // { file, extracted: {pages, pageCount, hasText} | null, confirmedNoText }
+
+function openBookForm() {
+  if (state.booksMissing) {
+    toast("Sezione da attivare su Supabase (migrazione-libro-tecnico.sql).", "error");
+    return;
+  }
+  bookUpload = { file: null, extracted: null, confirmedNoText: false };
+  openModal(`
+    <h3>📖 Carica libro tecnico</h3>
+    <p class="modal-sub">Seleziona il PDF tecnico (massimo <strong>50 MB</strong>).
+      Il portale lo legge pagina per pagina <strong>sul tuo dispositivo</strong> e crea
+      l'indice per cercare le parole chiave. Se il PDF è più grande di 50 MB va prima
+      compresso: il piano gratuito non accetta file più grandi.
+      <strong>Lascia la finestra visibile</strong> durante caricamento e indicizzazione:
+      per un libro grande può volerci qualche minuto.</p>
+    <form id="book-form">
+      <div class="field">
+        <label for="book-file">File PDF del libro tecnico</label>
+        <input class="input" id="book-file" type="file" accept="application/pdf,.pdf" />
+        <div class="hint" id="book-file-hint">Nessun file selezionato.</div>
+      </div>
+      <div class="field">
+        <label for="book-title">Titolo *</label>
+        <input class="input" id="book-title" type="text" required
+               placeholder="Es. Manuale officina autogru Liebherr" />
+      </div>
+      <div id="book-progress" hidden>
+        <div class="ocr-progress-track"><div class="ocr-progress-bar" id="book-progress-bar"></div></div>
+        <p class="hint" id="book-progress-label">Preparazione…</p>
+      </div>
+      <div id="book-error"></div>
+      <div class="btn-row">
+        <button class="btn btn-primary" type="submit" id="book-submit">Carica e indicizza</button>
+        <button class="btn btn-ghost" type="button" data-action="close-modal">Annulla</button>
+      </div>
+    </form>`, true, {
+    onlyIfDirty: true,
+    message: "Hai selezionato un libro tecnico non ancora caricato: chiudendo andrà perso.",
+    onDiscard: () => { bookUpload = null; },
+  });
+}
+
+function handleBookFile(file) {
+  if (!bookUpload) return;
+  const hint = document.getElementById("book-file-hint");
+  const errorBox = document.getElementById("book-error");
+  if (errorBox) errorBox.innerHTML = "";
+  bookUpload.file = null;
+  bookUpload.extracted = null;
+  bookUpload.confirmedNoText = false;
+  if (!file) { if (hint) hint.textContent = "Nessun file selezionato."; return; }
+  const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+  if (!isPdf) {
+    if (errorBox) errorBox.innerHTML = `<div class="form-error" role="alert">Il libro tecnico deve essere un file PDF.</div>`;
+    return;
+  }
+  if (bookFileTooBig(file.size)) {
+    if (errorBox) errorBox.innerHTML = `<div class="form-error" role="alert">
+      Questo PDF pesa <strong>${esc(fmtFileSize(file.size))}</strong>: il limite gratuito è
+      <strong>50 MB</strong> per file, quindi così com'è non entra. Va prima compresso
+      (oppure diviso in due parti) e poi ricaricato qui. Il resto del portale non è toccato.</div>`;
+    if (hint) hint.textContent = `${file.name} · ${fmtFileSize(file.size)} — troppo grande (max 50 MB).`;
+    return;
+  }
+  bookUpload.file = file;
+  modalDirty = true;
+  if (hint) hint.textContent = `${file.name} · ${fmtFileSize(file.size)} — pronto da caricare.`;
+  const title = document.getElementById("book-title");
+  if (title && !title.value.trim()) {
+    title.value = file.name.replace(/\.pdf$/i, "").replace(/[_-]+/g, " ").trim();
+  }
+}
+
+// Estrae il testo pagina per pagina con pdf.js (già usato per i permessi).
+async function extractBookPages(file, onProgress) {
+  await loadScriptOnce(OCR_PDFJS_URL);
+  const pdfjs = window.pdfjsLib;
+  pdfjs.GlobalWorkerOptions.workerSrc = OCR_PDFJS_WORKER;
+  const buffer = await file.arrayBuffer();
+  const pdf = await pdfjs.getDocument({ data: buffer }).promise;
+  const pageCount = pdf.numPages;
+  const pages = [];
+  let totalChars = 0;
+  for (let i = 1; i <= pageCount; i++) {
+    const page = await pdf.getPage(i);
+    const content = await page.getTextContent();
+    let text = "";
+    let lastY = null;
+    for (const item of content.items) {
+      const y = item.transform ? Math.round(item.transform[5]) : null;
+      if (lastY !== null && y !== null && Math.abs(y - lastY) > 2) text += "\n";
+      text += item.str + " ";
+      lastY = y;
+    }
+    text = text.replace(/[ \t]+/g, " ").trim();
+    totalChars += text.replace(/\s/g, "").length;
+    pages.push({ page_number: i, page_text: text, page_text_norm: normalizeBookText(text) });
+    if (onProgress && (i % 5 === 0 || i === pageCount)) {
+      onProgress(i / pageCount, `Leggo le pagine per l'indice: ${i} di ${pageCount}… lascia la finestra visibile.`);
+    }
+    // Respiro al browser ogni tanto, così la finestra non si blocca.
+    if (i % 25 === 0) await new Promise((r) => setTimeout(r, 0));
+  }
+  return { pages, pageCount, hasText: totalChars > 200 };
+}
+
+async function saveBookForm() {
+  if (!bookUpload || bookBusy) return;
+  const errorBox = document.getElementById("book-error");
+  const title = (document.getElementById("book-title")?.value || "").trim();
+  if (!bookUpload.file) {
+    if (errorBox) errorBox.innerHTML = `<div class="form-error" role="alert">Seleziona prima il file PDF (massimo 50 MB).</div>`;
+    return;
+  }
+  if (!title) { toast("Scrivi un titolo per il libro tecnico.", "error"); return; }
+  const file = bookUpload.file;
+  const progressWrap = document.getElementById("book-progress");
+  const bar = document.getElementById("book-progress-bar");
+  const label = document.getElementById("book-progress-label");
+  const submit = document.getElementById("book-submit");
+  const setProgress = (fraction, message) => {
+    if (progressWrap) progressWrap.hidden = false;
+    if (bar) bar.style.width = `${Math.round(Math.min(1, Math.max(0, fraction)) * 100)}%`;
+    if (label && message) label.textContent = message;
+  };
+  if (errorBox) errorBox.innerHTML = "";
+  bookBusy = true;
+  if (submit) { submit.disabled = true; submit.textContent = "Carico e indicizzo…"; }
+  let uploadedPath = null;
+  let bookId = null;
+  try {
+    if (!bookUpload.extracted) {
+      setProgress(0.02, "Apro il PDF… lascia la finestra visibile.");
+      bookUpload.extracted = await extractBookPages(file,
+        (f, m) => setProgress(0.02 + f * 0.55, m));
+    }
+    const { pages, pageCount, hasText } = bookUpload.extracted;
+    if (!hasText && !bookUpload.confirmedNoText) {
+      bookUpload.confirmedNoText = true;
+      bookBusy = false;
+      if (submit) { submit.disabled = false; submit.textContent = "Carica comunque senza ricerca"; }
+      setProgress(0.6, `Lette ${pageCount} pagine: quasi nessun testo.`);
+      if (errorBox) errorBox.innerHTML = `<div class="form-warn" role="alert">
+        ⚠️ Questo PDF sembra una <strong>scansione senza testo</strong> (${pageCount} pagine):
+        il libro si carica e si apre normalmente, ma la <strong>ricerca parole chiave non
+        funzionerà</strong> finché il PDF non contiene testo vero. Se vuoi caricarlo lo stesso,
+        premi «Carica comunque senza ricerca».</div>`;
+      return;
+    }
+    setProgress(0.62, `Carico il PDF (${fmtFileSize(file.size)}) nell'archivio privato…`);
+    uploadedPath = `technical-books/${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${sanitizeFileName(file.name)}`;
+    await uploadToBucket(uploadedPath, file);
+    const { data: book, error: bookError } = await state.supabase
+      .from("technical_books")
+      .insert({
+        title,
+        file_path: uploadedPath,
+        file_name: file.name,
+        file_size: file.size,
+        page_count: pageCount,
+        has_text: hasText,
+      })
+      .select("*").single();
+    if (bookError) throw bookError;
+    bookId = book.id;
+    // Indice pagine a blocchi: solo pagine con testo.
+    const indexed = pages.filter((p) => p.page_text);
+    const BATCH = 50;
+    for (let i = 0; i < indexed.length; i += BATCH) {
+      const chunk = indexed.slice(i, i + BATCH)
+        .map((p) => ({ book_id: bookId, ...p }));
+      const { error } = await state.supabase.from("technical_book_pages").insert(chunk);
+      if (error) throw error;
+      setProgress(0.75 + 0.25 * Math.min(1, (i + BATCH) / Math.max(1, indexed.length)),
+        `Salvo l'indice di ricerca: ${Math.min(indexed.length, i + BATCH)} di ${indexed.length} pagine con testo…`);
+    }
+    bookBusy = false;
+    bookUpload = null;
+    closeModal();
+    toast(hasText
+      ? `Libro tecnico caricato: ${pageCount} pagine, ricerca parole attiva.`
+      : "Libro tecnico caricato (senza testo: ricerca parole non disponibile).", "success");
+    state.bookSearchBookId = bookId;
+    await refresh();
+  } catch (error) {
+    bookBusy = false;
+    if (submit) { submit.disabled = false; submit.textContent = "Carica e indicizza"; }
+    // Pulizia: niente libro a metà (riga senza indice o file orfano).
+    if (bookId) {
+      await state.supabase.from("technical_books").delete().eq("id", bookId).catch(() => {});
+    }
+    if (uploadedPath) await removeFromBucket(uploadedPath).catch(() => {});
+    const message = isBooksTableMissing(error)
+      ? "Sezione non ancora attivata su Supabase (migrazione-libro-tecnico.sql)."
+      : /payload too large|entity too large|file size|exceeded.*size/i.test(error.message || "")
+        ? "File rifiutato perché troppo grande: il limite gratuito è 50 MB per file. Comprimi il PDF e riprova."
+        : friendlyError(error);
+    if (errorBox) errorBox.innerHTML = `<div class="form-error" role="alert">${esc(message)}</div>`;
+    else toast(message, "error");
+  }
+}
+
+// Apre il PDF del libro (URL firmata 60 secondi), alla pagina se indicata.
+async function openBookFile(bookId, page = null) {
+  const book = bookById(bookId);
+  if (!book || !book.file_path) { toast("Nessun file allegato a questo libro tecnico.", "error"); return; }
+  const win = window.open("", "_blank");
+  if (win) win.opener = null;
+  const { data, error } = await state.supabase.storage
+    .from(STORAGE_BUCKET).createSignedUrl(book.file_path, 60);
+  if (error || !data) {
+    if (win) win.close();
+    toast("Non riesco ad aprire il file: " + friendlyError(error), "error");
+    return;
+  }
+  const url = page ? `${data.signedUrl}#page=${encodeURIComponent(page)}` : data.signedUrl;
+  if (win) win.location.href = url;
+  else window.location.href = url;
+}
+
+function openRenameBook(bookId) {
+  const book = bookById(bookId);
+  if (!book) return;
+  openModal(`
+    <h3>✏️ Rinomina libro tecnico</h3>
+    <p class="modal-sub">File: ${esc(book.file_name || "")}</p>
+    <form id="rename-book-form" data-book-id="${esc(book.id)}">
+      <div class="field">
+        <label for="rename-book-title">Titolo *</label>
+        <input class="input" id="rename-book-title" type="text" required
+               value="${esc(book.title || "")}" />
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-primary" type="submit">Salva titolo</button>
+        <button class="btn btn-ghost" type="button" data-action="close-modal">Annulla</button>
+      </div>
+    </form>`, false, {
+    onlyIfDirty: true,
+    message: "Hai modificato il titolo e non hai salvato: chiudendo la modifica andrà persa.",
+  });
+}
+
+async function saveRenameBook(form) {
+  const bookId = form.dataset.bookId;
+  const title = document.getElementById("rename-book-title").value.trim();
+  if (!title) { toast("Scrivi un titolo per il libro tecnico.", "error"); return; }
+  try {
+    const { error } = await state.supabase.from("technical_books")
+      .update({ title }).eq("id", bookId);
+    if (error) throw error;
+    closeModal();
+    toast("Titolo aggiornato.", "success");
+    await refresh();
+  } catch (error) {
+    toast(friendlyError(error), "error");
+  }
+}
+
+async function deleteBook(bookId) {
+  const book = bookById(bookId);
+  if (!book) return;
+  const ok = await confirmModal({
+    title: "Eliminare il libro tecnico?",
+    message: `«${book.title || book.file_name || "Libro tecnico"}» verrà eliminato definitivamente, insieme al suo file e all'indice di ricerca.`,
+    confirmLabel: "Elimina definitivamente",
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    const { error } = await state.supabase.from("technical_books").delete().eq("id", bookId);
+    if (error) throw error;
+    if (book.file_path) {
+      await removeFromBucket(book.file_path).catch(() => {
+        toast("Libro tecnico eliminato, ma il file non è stato rimosso dall'archivio.", "error");
+      });
+    }
+    if (state.bookSearchBookId === bookId) state.bookSearchBookId = "tutti";
+    state.bookResults = state.bookResults.filter((r) => r.book_id !== bookId);
+    toast("Libro tecnico eliminato.", "success");
+    await refresh();
+  } catch (error) {
+    toast(friendlyError(error), "error");
+  }
+}
+
+// Ricerca parole chiave nell'indice pagine: tutte le parole devono
+// comparire nella pagina; maiuscole e accenti non contano.
+async function runBookSearch() {
+  const query = state.bookSearch.trim();
+  const terms = bookSearchTerms(query);
+  if (!terms.length) {
+    state.bookResults = [];
+    state.bookSearched = false;
+    refreshBookResults();
+    return;
+  }
+  state.bookSearchBusy = true;
+  refreshBookResults();
+  try {
+    let q = state.supabase.from("technical_book_pages")
+      .select("book_id, page_number, page_text")
+      .order("page_number")
+      .limit(100);
+    if (state.bookSearchBookId && state.bookSearchBookId !== "tutti") {
+      q = q.eq("book_id", state.bookSearchBookId);
+    }
+    for (const term of terms) {
+      const safe = term.replace(/[%_\\]/g, "\\$&");
+      q = q.ilike("page_text_norm", `%${safe}%`);
+    }
+    const { data, error } = await q;
+    if (error) throw error;
+    // Ordina per libro (titolo) e pagina, anche cercando su tutti.
+    state.bookResults = (data || []).sort((a, b) => {
+      const ba = bookById(a.book_id), bb = bookById(b.book_id);
+      const byTitle = String(ba?.title || "").localeCompare(String(bb?.title || ""), "it");
+      return byTitle || a.page_number - b.page_number;
+    });
+    state.bookSearched = true;
+  } catch (error) {
+    state.bookResults = [];
+    state.bookSearched = true;
+    toast(isBooksTableMissing(error)
+      ? "Sezione da attivare su Supabase (migrazione-libro-tecnico.sql)."
+      : "Ricerca non riuscita: " + friendlyError(error), "error");
+  } finally {
+    state.bookSearchBusy = false;
+    refreshBookResults();
+  }
+}
+
 async function setVehicleArchived(vehicleId, archived) {
   const vehicle = vehicleById(vehicleId);
   if (!vehicle) return;
@@ -5261,6 +5818,24 @@ if (typeof document !== "undefined") {
       case "delete-document":
         if (canEdit()) await deleteDocument(el.dataset.id);
         break;
+      case "add-book":
+        if (canEdit()) openBookForm();
+        break;
+      case "open-book-file":
+        await openBookFile(el.dataset.id);
+        break;
+      case "open-book-page":
+        await openBookFile(el.dataset.id, el.dataset.page);
+        break;
+      case "rename-book":
+        if (canEdit()) openRenameBook(el.dataset.id);
+        break;
+      case "delete-book":
+        if (canEdit()) await deleteBook(el.dataset.id);
+        break;
+      case "book-search-run":
+        await runBookSearch();
+        break;
       case "send-test-email":
         sendTestEmail();
         break;
@@ -5318,6 +5893,10 @@ if (typeof document !== "undefined") {
       refreshActivityResults();
       clearTimeout(state.activity._searchTimer);
       state.activity._searchTimer = setTimeout(() => loadActivityLog(true), 350);
+    } else if (event.target.id === "book-search") {
+      state.bookSearch = event.target.value;
+      clearTimeout(state._bookSearchTimer);
+      state._bookSearchTimer = setTimeout(() => runBookSearch(), 450);
     } else if (event.target.id === "simple-search") {
       state.simpleSearch = event.target.value;
       refreshSimpleResults();
@@ -5419,6 +5998,11 @@ if (typeof document !== "undefined") {
     } else if (el.id === "documents-files") {
       if (canEdit()) handleDocumentsFiles(el.files);
       el.value = "";
+    } else if (el.id === "book-file") {
+      if (canEdit()) handleBookFile(el.files[0]);
+    } else if (el.id === "book-search-book") {
+      state.bookSearchBookId = el.value;
+      if (state.bookSearch.trim()) await runBookSearch();
     } else if (el.id === "scan-file") {
       if (canEdit()) await handleScanFile(el.files[0]);
     } else if (el.id === "scan-vehicle-choice") {
@@ -5471,6 +6055,10 @@ if (typeof document !== "undefined") {
       if (canEdit()) await saveVehicleForm(form);
     } else if (form.id === "documents-form") {
       if (canEdit()) await saveDocumentsForm();
+    } else if (form.id === "book-form") {
+      if (canEdit()) await saveBookForm();
+    } else if (form.id === "rename-book-form") {
+      if (canEdit()) await saveRenameBook(form);
     } else if (form.id === "rename-document-form") {
       if (canEdit()) await saveRenameDocument(form);
     } else if (form.id === "permit-form") {
