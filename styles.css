@@ -808,3 +808,29 @@ table.list tr.row-inactive td { color: var(--muted); }
 /* Flag «Vede la Cronologia» in Impostazioni → Persone con accesso */
 .history-flag-switch { vertical-align: middle; }
 .history-flag-always { font-weight: 600; white-space: nowrap; }
+
+/* ---------- Schede tecniche veicolo ---------- */
+.documents-head {
+  display: flex; justify-content: space-between; align-items: flex-start;
+  gap: 12px; flex-wrap: wrap; margin-bottom: 6px;
+}
+.document-card {
+  display: flex; justify-content: space-between; align-items: center;
+  gap: 12px; flex-wrap: wrap;
+  border: 1px solid var(--border); border-left: 6px solid var(--brand, #e49e00);
+  border-radius: 14px; padding: 13px 16px; background: #fffdf8;
+  margin-bottom: 10px;
+}
+.document-card-main { min-width: 0; flex: 1 1 220px; }
+.document-card-title { font-weight: 800; font-size: 1rem; overflow-wrap: anywhere; }
+.document-card-meta { color: var(--muted); font-size: 0.88rem; overflow-wrap: anywhere; }
+.document-card-actions { display: flex; gap: 7px; flex-wrap: wrap; }
+.document-card-actions .btn { min-height: 44px; }
+.doc-upload-row {
+  display: flex; gap: 10px; align-items: flex-start;
+  border: 1px solid var(--border); border-radius: 12px;
+  padding: 10px 12px; margin-bottom: 10px; background: #fffdf8;
+}
+.doc-upload-row .field { flex: 1; min-width: 0; margin: 0; }
+.doc-upload-row.done { opacity: 0.75; border-left: 6px solid var(--ok); }
+.doc-upload-row.error { border-left: 6px solid var(--danger); }

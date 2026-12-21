@@ -103,6 +103,26 @@ create table if not exists public.permits (
   updated_at        timestamptz not null default now()
 );
 
+-- Schede tecniche / documenti del veicolo: più file per mezzo, SENZA
+-- scadenza (non entrano in panoramica né nelle notifiche email).
+-- Il file sta nel bucket privato permit-files sotto
+-- vehicles/<vehicle_id>/documents/...
+create table if not exists public.vehicle_documents (
+  id          uuid primary key default gen_random_uuid(),
+  vehicle_id  uuid not null references public.vehicles (id) on delete cascade,
+  name        text not null default '',
+  file_path   text not null,
+  file_name   text not null default '',
+  file_size   bigint,
+  mime_type   text,
+  created_by  uuid references public.profiles (id) on delete set null,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+
+create index if not exists vehicle_documents_vehicle_idx
+  on public.vehicle_documents (vehicle_id, name);
+
 -- Riga unica (id = 1) con le impostazioni delle notifiche di scadenza.
 create table if not exists public.notification_settings (
   id                    integer primary key check (id = 1),
@@ -322,7 +342,7 @@ $$;
 do $$
 declare t text;
 begin
-  foreach t in array array['profiles','vehicles','permits','notification_settings']
+  foreach t in array array['profiles','vehicles','permits','vehicle_documents','notification_settings']
   loop
     execute format('drop trigger if exists trg_%s_updated_at on public.%I', t, t);
     execute format(
@@ -447,6 +467,11 @@ create trigger trg_permits_created_by
   before insert on public.permits
   for each row execute function public.set_created_by();
 
+drop trigger if exists trg_vehicle_documents_created_by on public.vehicle_documents;
+create trigger trg_vehicle_documents_created_by
+  before insert on public.vehicle_documents
+  for each row execute function public.set_created_by();
+
 -- ----------------------------------------------------------------------------
 -- Trigger: coerenza archived_at sui permessi.
 -- Archiviando senza data, la data di archiviazione è "adesso";
@@ -480,6 +505,7 @@ create trigger trg_permits_archived_at
 alter table public.profiles              enable row level security;
 alter table public.vehicles              enable row level security;
 alter table public.permits               enable row level security;
+alter table public.vehicle_documents     enable row level security;
 alter table public.notification_settings enable row level security;
 alter table public.notification_log      enable row level security;
 
@@ -492,11 +518,13 @@ alter table public.notification_log      enable row level security;
 -- notification_log: lo scrive la Edge Function con la service role;
 -- l'admin può leggerlo (ed eventualmente registrarlo) dall'app.
 revoke all on public.profiles, public.vehicles, public.permits,
+              public.vehicle_documents,
               public.notification_settings, public.notification_log
   from anon, public;
 grant select, update on public.profiles to authenticated;
 grant select, insert, update, delete on public.vehicles to authenticated;
 grant select, insert, update, delete on public.permits to authenticated;
+grant select, insert, update, delete on public.vehicle_documents to authenticated;
 grant select, update on public.notification_settings to authenticated;
 grant select, insert on public.notification_log to authenticated;
 
@@ -518,11 +546,13 @@ create policy profiles_update_admin on public.profiles
 -- notification_log: lo scrive la Edge Function con la service role;
 -- l'admin può leggerlo (ed eventualmente registrarlo) dall'app.
 revoke all on public.profiles, public.vehicles, public.permits,
+              public.vehicle_documents,
               public.notification_settings, public.notification_log
   from anon, public;
 grant select, update on public.profiles to authenticated;
 grant select, insert, update, delete on public.vehicles to authenticated;
 grant select, insert, update, delete on public.permits to authenticated;
+grant select, insert, update, delete on public.vehicle_documents to authenticated;
 grant select, update on public.notification_settings to authenticated;
 grant select, insert on public.notification_log to authenticated;
 
@@ -588,6 +618,30 @@ create policy permits_update_editor on public.permits
 drop policy if exists permits_delete_admin on public.permits;
 drop policy if exists permits_delete_editor on public.permits;
 create policy permits_delete_editor on public.permits
+  for delete to authenticated
+  using (public.is_manager());
+
+-- vehicle_documents (schede tecniche): lettura per gli utenti attivi,
+-- scrittura admin o gestore attivo. Il solo visualizzazione apre i file
+-- ma non carica, rinomina né elimina.
+drop policy if exists vehicle_documents_select on public.vehicle_documents;
+create policy vehicle_documents_select on public.vehicle_documents
+  for select to authenticated
+  using (public.is_active_user());
+
+drop policy if exists vehicle_documents_insert_editor on public.vehicle_documents;
+create policy vehicle_documents_insert_editor on public.vehicle_documents
+  for insert to authenticated
+  with check (public.is_manager());
+
+drop policy if exists vehicle_documents_update_editor on public.vehicle_documents;
+create policy vehicle_documents_update_editor on public.vehicle_documents
+  for update to authenticated
+  using (public.is_manager())
+  with check (public.is_manager());
+
+drop policy if exists vehicle_documents_delete_editor on public.vehicle_documents;
+create policy vehicle_documents_delete_editor on public.vehicle_documents
   for delete to authenticated
   using (public.is_manager());
 
@@ -658,7 +712,7 @@ create table if not exists public.activity_log (
   actor_name  text default '',
   actor_role  text default '',
   action      text not null check (action in ('insert', 'update', 'delete')),
-  entity      text not null check (entity in ('vehicle', 'permit', 'profile', 'notification_settings')),
+  entity      text not null check (entity in ('vehicle', 'permit', 'vehicle_document', 'profile', 'notification_settings')),
   entity_id   text default '',
   summary     text default '',
   details     jsonb not null default '{}'::jsonb
@@ -675,6 +729,12 @@ alter table public.activity_log
   add column if not exists entity_id text default '',
   add column if not exists summary text default '',
   add column if not exists details jsonb not null default '{}'::jsonb;
+
+-- Se activity_log esisteva già senza 'vehicle_document', aggiorna il vincolo.
+alter table public.activity_log drop constraint if exists activity_log_entity_check;
+alter table public.activity_log
+  add constraint activity_log_entity_check
+  check (entity in ('vehicle', 'permit', 'vehicle_document', 'profile', 'notification_settings'));
 
 create index if not exists activity_log_created_at_idx
   on public.activity_log (created_at desc);
@@ -749,6 +809,9 @@ begin
     v_fields := array['vehicle_id','name','issuer','permit_number','issue_date',
                       'expiry_date','length_m','width_m','height_m','weight_t',
                       'axle_load_t','other_derogations','notes','file_name','status'];
+  elsif tg_table_name = 'vehicle_documents' then
+    v_entity := 'vehicle_document';
+    v_fields := array['vehicle_id','name','file_name','file_size','mime_type'];
   elsif tg_table_name = 'profiles' then
     v_entity := 'profile';
     v_fields := array['email','full_name','role','is_active','can_view_history'];
@@ -778,7 +841,7 @@ begin
     end if;
   end loop;
   -- Cambio file/foto: si registra che è cambiato, senza il percorso.
-  if tg_table_name = 'permits'
+  if tg_table_name in ('permits', 'vehicle_documents')
      and (v_old ->> 'file_path') is distinct from (v_new ->> 'file_path') then
     v_changed := v_changed || jsonb_build_object('file_changed',
       jsonb_build_object('old', v_old ->> 'file_path' is not null,
@@ -860,6 +923,35 @@ begin
         else 'modificato'
       end;
 
+  elsif v_entity = 'vehicle_document' then
+    v_label := coalesce(nullif(v_row ->> 'name', ''),
+                        nullif(v_row ->> 'file_name', ''), 'Documento');
+    select name, brand, model, plate, fleet_number
+      into v_vehicle
+      from public.vehicles
+     where id = (v_row ->> 'vehicle_id')::uuid;
+    if found then
+      v_vehicle_label := coalesce(
+        nullif(v_vehicle.name, ''),
+        nullif(trim(coalesce(v_vehicle.brand, '') || ' ' || coalesce(v_vehicle.model, '')), ''),
+        'Veicolo')
+        || case when coalesce(v_vehicle.plate, '') <> ''
+             then ' (targa ' || v_vehicle.plate || ')' else '' end;
+      v_extra := ' del veicolo «' || coalesce(
+        nullif(v_vehicle.name, ''),
+        nullif(trim(coalesce(v_vehicle.brand, '') || ' ' || coalesce(v_vehicle.model, '')), ''),
+        'Veicolo') || '»';
+      if coalesce(v_vehicle.plate, '') <> '' then
+        v_extra := v_extra || ' (targa ' || v_vehicle.plate || ')';
+      end if;
+    end if;
+    v_summary := 'Scheda tecnica «' || v_label || '»' || v_extra || ' ' ||
+      case
+        when tg_op = 'INSERT' then 'aggiunta'
+        when tg_op = 'DELETE' then 'eliminata'
+        else 'modificata'
+      end;
+
   elsif v_entity = 'profile' then
     v_label := coalesce(nullif(v_row ->> 'full_name', ''),
                         nullif(v_row ->> 'email', ''), 'Utente');
@@ -929,7 +1021,7 @@ $$;
 
 revoke all on function public.log_activity() from public, anon, authenticated;
 
--- Trigger su veicoli, permessi, profili e impostazioni notifiche.
+-- Trigger su veicoli, permessi, schede tecniche, profili e impostazioni notifiche.
 drop trigger if exists trg_vehicles_activity_log on public.vehicles;
 create trigger trg_vehicles_activity_log
   after insert or update or delete on public.vehicles
@@ -938,6 +1030,11 @@ create trigger trg_vehicles_activity_log
 drop trigger if exists trg_permits_activity_log on public.permits;
 create trigger trg_permits_activity_log
   after insert or update or delete on public.permits
+  for each row execute function public.log_activity();
+
+drop trigger if exists trg_vehicle_documents_activity_log on public.vehicle_documents;
+create trigger trg_vehicle_documents_activity_log
+  after insert or update or delete on public.vehicle_documents
   for each row execute function public.log_activity();
 
 drop trigger if exists trg_profiles_activity_log on public.profiles;
@@ -973,6 +1070,7 @@ create policy activity_log_select on public.activity_log
 -- foto dei veicoli. Path usati dall'interfaccia:
 --   vehicles/<vehicle_id>/photo-...        (foto del veicolo)
 --   vehicles/<vehicle_id>/permits/...      (file del permesso, PDF/foto)
+--   vehicles/<vehicle_id>/documents/...    (schede tecniche, PDF/foto)
 -- Limiti: max 20 MB per file, solo PDF e immagini.
 -- Il bucket non è pubblico: i file si leggono solo da loggati, tramite
 -- download o URL firmati a tempo (signed URL) generati dall'app.

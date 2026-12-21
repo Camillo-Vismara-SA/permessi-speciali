@@ -25,13 +25,28 @@ solo visualizzazione decide lui persona per persona con l'interruttore
 (di partenza spento per tutti; su un portale già attivo va prima
 eseguita una volta `supabase/migrazione-cronologia-flag.sql` in
 Supabase → SQL Editor → Run). La Cronologia registra chi ha
-creato, modificato o eliminato veicoli, permessi, profili e impostazioni
+creato, modificato o eliminato veicoli, permessi, schede tecniche, profili e impostazioni
 notifiche, con data/ora, ricerca e filtri. La registrazione avviene nel
 database (trigger), così anche le eliminazioni restano nella storia e
 nessuno può modificare la cronologia dall'app. Su un portale già attivo
 va accesa una volta eseguendo `supabase/migrazione-cronologia.sql` in
 Supabase → SQL Editor → Run; finché non è attiva, la pagina lo segnala
 e il resto del portale funziona normalmente.
+
+## Schede tecniche del veicolo
+
+Nella scheda di ogni veicolo c'è la sezione **📐 Schede tecniche**:
+documenti del mezzo (schede tecniche, libretti, disegni…) separati dai
+permessi, **senza scadenza** — non compaiono nella panoramica scadenze
+e non mandano email. Amministratore e gestore caricano più PDF insieme
+(massimo 20 MB l'uno, anche foto JPG/PNG), possono correggere il nome
+di ogni documento, rinominarlo ed eliminarlo; solo visualizzazione li
+vede e li apre. I file stanno nel bucket privato `permit-files` sotto
+`vehicles/<id>/documents/` e si aprono con URL firmata a tempo, come i
+permessi. Su un portale già attivo va accesa una volta eseguendo
+`supabase/migrazione-schede-tecniche.sql` in Supabase → SQL Editor →
+Run; finché non è attiva, la sezione lo segnala e il resto del portale
+funziona normalmente.
 
 ## Caricare tanti permessi insieme
 

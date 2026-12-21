@@ -833,6 +833,9 @@ const state = {
   profiles: [],             // admin: tutti i profili (per Impostazioni)
   vehicles: [],
   permits: [],
+  documents: [],            // schede tecniche/documenti veicolo (senza scadenza)
+  documentsMissing: false,  // true finché la migrazione schede tecniche non è eseguita
+  documentsError: "",
   settings: {               // notification_settings (singleton id=1)
     id: 1,
     enabled: true,
@@ -1008,6 +1011,25 @@ function permitsOfVehicle(vehicleId, status = null) {
     .filter((p) => p.vehicle_id === vehicleId && (!status || p.status === status))
     .sort((a, b) => String(a.expiry_date).localeCompare(String(b.expiry_date)));
 }
+function documentsOfVehicle(vehicleId) {
+  return state.documents
+    .filter((d) => d.vehicle_id === vehicleId)
+    .sort((a, b) => String(a.name || a.file_name || "").localeCompare(String(b.name || b.file_name || ""), "it"));
+}
+
+function isDocumentsTableMissing(error) {
+  const text = `${error && error.code ? error.code : ""} ${error && error.message ? error.message : ""}`;
+  return /42P01|PGRST205|vehicle_documents.*(does not exist|not.*schema cache)|relation .* does not exist/i.test(text);
+}
+
+function fmtFileSize(bytes) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${fmtNum(n / 1024)} KB`;
+  return `${fmtNum(n / (1024 * 1024))} MB`;
+}
+
 function activePermits() {
   // Permessi attivi di veicoli non archiviati, ordinati per scadenza.
   const archivedIds = new Set(state.vehicles.filter((v) => v.is_archived).map((v) => v.id));
@@ -1136,11 +1158,12 @@ async function loadData() {
   const sb = state.supabase;
   const userId = state.session.user.id;
 
-  const [profileRes, vehiclesRes, permitsRes, settingsRes] = await Promise.all([
+  const [profileRes, vehiclesRes, permitsRes, settingsRes, documentsRes] = await Promise.all([
     sb.from("profiles").select("*").eq("id", userId).maybeSingle(),
     sb.from("vehicles").select("*").order("name"),
     sb.from("permits").select("*").order("expiry_date"),
     sb.from("notification_settings").select("*").eq("id", 1).maybeSingle(),
+    sb.from("vehicle_documents").select("*").order("name"),
   ]);
   for (const res of [profileRes, vehiclesRes, permitsRes]) {
     if (res.error) throw res.error;
@@ -1148,6 +1171,18 @@ async function loadData() {
   state.profile = profileRes.data;
   state.vehicles = vehiclesRes.data || [];
   state.permits = permitsRes.data || [];
+  // Schede tecniche: finché la migrazione non è eseguita su Supabase la
+  // tabella non esiste; il portale deve funzionare lo stesso e la sezione
+  // nella scheda veicolo spiega che va attivata (niente blocco totale).
+  if (documentsRes.error) {
+    state.documents = [];
+    state.documentsMissing = isDocumentsTableMissing(documentsRes.error);
+    state.documentsError = state.documentsMissing ? "" : friendlyError(documentsRes.error);
+  } else {
+    state.documents = documentsRes.data || [];
+    state.documentsMissing = false;
+    state.documentsError = "";
+  }
   // Le impostazioni servono a tutti per la soglia arancione; se la lettura
   // non è consentita si usano i valori di default senza bloccare il portale.
   if (!settingsRes.error && settingsRes.data) {
@@ -1871,6 +1906,8 @@ function viewVehicleDetail() {
         : emptyHTML("Nessun permesso attivo per questo veicolo." + (admin ? " Aggiungine uno con «Aggiungi permesso»." : ""))}
     </div>
 
+    ${vehicleDocumentsHTML(vehicle)}
+
     ${archived.length ? `<div class="card">
       <h3>Storico permessi archiviati (${archived.length})</h3>
       <p class="card-sub">Permessi precedenti, sostituiti dai rinnovi. Restano consultabili.</p>
@@ -1936,6 +1973,65 @@ function permitCardHTML(permit, isArchived) {
     </article>`;
 }
 
+/* --------------------- Schede tecniche veicolo ------------------------
+   Documenti del mezzo (schede tecniche, libretti, disegni...): più PDF
+   per veicolo, SENZA scadenza: non compaiono nella panoramica scadenze
+   e non generano notifiche email. Tabella vehicle_documents
+   (supabase/migrazione-schede-tecniche.sql), file nel bucket privato
+   permit-files sotto vehicles/<id>/documents/. Admin e gestore
+   caricano/rinominano/eliminano; solo visualizzazione apre i file. */
+
+function vehicleDocumentsHTML(vehicle) {
+  const admin = canEdit(); // admin o gestore
+  if (state.documentsMissing) {
+    return `<div class="card">
+      <h3>📐 Schede tecniche</h3>
+      <p class="card-sub">La sezione è pronta nel portale, ma va accesa una volta
+      sola su Supabase con un passaggio SQL (migrazione-schede-tecniche.sql).
+      Finché non è attiva, il resto del portale funziona normalmente.</p>
+    </div>`;
+  }
+  if (state.documentsError) {
+    return `<div class="card">
+      <h3>📐 Schede tecniche</h3>
+      ${emptyHTML(`Non riesco a leggere le schede tecniche: ${state.documentsError}`)}
+    </div>`;
+  }
+  const docs = documentsOfVehicle(vehicle.id);
+  return `<div class="card">
+    <div class="documents-head">
+      <div>
+        <h3>📐 Schede tecniche (${docs.length})</h3>
+        <p class="card-sub">Documenti del mezzo senza scadenza: non entrano nella panoramica e non mandano email.</p>
+      </div>
+      ${admin ? `<button class="btn btn-primary" data-action="add-documents" data-id="${esc(vehicle.id)}">➕ Aggiungi schede tecniche</button>` : ""}
+    </div>
+    ${docs.length ? docs.map(documentCardHTML).join("")
+      : emptyHTML("Nessuna scheda tecnica per questo veicolo." + (admin ? " Aggiungine con «Aggiungi schede tecniche»: puoi selezionare più PDF insieme." : ""))}
+  </div>`;
+}
+
+function documentCardHTML(doc) {
+  const admin = canEdit(); // admin o gestore
+  const metaBits = [];
+  if (doc.file_name && doc.file_name !== doc.name) metaBits.push(doc.file_name);
+  if (doc.file_size) metaBits.push(fmtFileSize(doc.file_size));
+  if (doc.created_at) metaBits.push(`Caricata il ${fmtDate(String(doc.created_at).slice(0, 10))}`);
+  return `
+    <article class="document-card">
+      <div class="document-card-main">
+        <div class="document-card-title">📄 ${esc(doc.name || doc.file_name || "Documento")}</div>
+        ${metaBits.length ? `<div class="document-card-meta">${esc(metaBits.join(" · "))}</div>` : ""}
+      </div>
+      <div class="document-card-actions">
+        <button class="btn btn-ghost btn-sm" data-action="open-document-file" data-id="${esc(doc.id)}">📄 Apri file</button>
+        ${admin ? `
+          <button class="btn btn-ghost btn-sm" data-action="rename-document" data-id="${esc(doc.id)}">✏️ Rinomina</button>
+          <button class="btn btn-ghost btn-sm" data-action="delete-document" data-id="${esc(doc.id)}">🗑️ Elimina</button>` : ""}
+      </div>
+    </article>`;
+}
+
 /* ------------------------- Cronologia eventi ---------------------------
    La pagina legge public.activity_log, scritta dai trigger lato database
    (supabase/migrazione-cronologia.sql). La vede l'amministratore sempre,
@@ -1955,7 +2051,7 @@ const ACTIVITY_FIELD_LABELS = {
   permit_number: "Numero permesso", issue_date: "Data di rilascio",
   expiry_date: "Scadenza", length_m: "Lunghezza (m)", width_m: "Larghezza (m)",
   height_m: "Altezza (m)", weight_t: "Peso (t)", axle_load_t: "Carico asse (t)",
-  other_derogations: "Altre deroghe", file_name: "Nome file",
+  other_derogations: "Altre deroghe", file_name: "Nome file", file_size: "Dimensione file",
   file_changed: "File allegato", status: "Stato",
   email: "Email", full_name: "Nome e cognome", role: "Ruolo",
   is_active: "Accesso attivo", can_view_history: "Vede la Cronologia",
@@ -1968,6 +2064,7 @@ function activityEntityLabel(entity) {
   return {
     vehicle: "Veicolo",
     permit: "Permesso",
+    vehicle_document: "Scheda tecnica",
     profile: "Profilo",
     notification_settings: "Impostazioni",
   }[entity] || entity || "";
@@ -2041,6 +2138,7 @@ function formatActivityValue(field, value) {
   if ((field === "issue_date" || field === "expiry_date") && /^\d{4}-\d{2}-\d{2}/.test(String(value))) {
     return fmtDate(String(value).slice(0, 10));
   }
+  if (field === "file_size") return fmtFileSize(value) || String(value);
   if (["length_m", "width_m", "height_m", "weight_t", "axle_load_t"].includes(field)) {
     return fmtNum(value);
   }
@@ -2212,6 +2310,7 @@ function viewActivityLog() {
     ["tutti", "Tutte le sezioni"],
     ["vehicle", "🚛 Veicoli"],
     ["permit", "📄 Permessi"],
+    ["vehicle_document", "📐 Schede tecniche"],
     ["profile", "👤 Profili"],
     ["notification_settings", "⚙️ Impostazioni"],
   ].map(([value, label]) => `<option value="${value}" ${act.entityFilter === value ? "selected" : ""}>${label}</option>`).join("");
@@ -2222,7 +2321,7 @@ function viewActivityLog() {
         <p class="lead">${isAdmin()
           ? "La vedi tu come amministratore e le persone a cui hai acceso «🕘 Vede la Cronologia» in Impostazioni."
           : "L'amministratore ti ha dato accesso a questa pagina."}
-        Chi ha creato, modificato o eliminato veicoli, permessi, profili e impostazioni, dal più recente.</p>
+        Chi ha creato, modificato o eliminato veicoli, permessi, schede tecniche, profili e impostazioni, dal più recente.</p>
       </div>
       <span class="head-actions">
         <button class="btn btn-ghost" data-action="activity-refresh">🔄 Aggiorna</button>
@@ -2479,10 +2578,12 @@ function openModal(html, wide = false, guard = null) {
 // per sbaglio (la lettura multipla si annulla col suo pulsante).
 let bulkBusy = false;
 let scanBusy = false;
+let documentsBusy = false;
 
 function modalBusyMessage() {
   if (bulkBusy) return "Aspetta: lettura o salvataggio in corso. La finestra resta aperta; puoi annullare la lettura con il pulsante nella finestra.";
   if (scanBusy) return "Aspetta: lettura del permesso in corso. La finestra resta aperta finché non finisce.";
+  if (documentsBusy) return "Aspetta: caricamento schede tecniche in corso. La finestra resta aperta finché non finisce.";
   return "";
 }
 
@@ -3968,6 +4069,238 @@ async function deletePermit(permitId) {
   }
 }
 
+
+/* ------------------- Schede tecniche: azioni ------------------- */
+
+let docUpload = null; // { vehicleId, rows: [{file, name, done, error}] }
+
+function openDocumentsForm(vehicleId) {
+  const vehicle = vehicleById(vehicleId);
+  if (!vehicle) return;
+  if (state.documentsMissing) {
+    toast("Sezione da attivare su Supabase (migrazione-schede-tecniche.sql).", "error");
+    return;
+  }
+  docUpload = { vehicleId, rows: [] };
+  openModal(`
+    <h3>📐 Aggiungi schede tecniche</h3>
+    <p class="modal-sub">Veicolo: <strong>${esc(vehicle.name || vehicleTypeLabel(vehicle.type))}</strong>.
+      Seleziona uno o più PDF insieme (anche foto JPG/PNG), massimo 20 MB l'uno.
+      Puoi correggere il nome di ogni documento prima di caricarlo.
+      Le schede tecniche non hanno scadenza e non mandano email.</p>
+    <form id="documents-form">
+      <div class="field">
+        <label for="documents-files">File da caricare</label>
+        <input class="input" id="documents-files" type="file" multiple
+               accept="application/pdf,image/jpeg,image/png,image/webp,image/heic,image/heif" />
+      </div>
+      <div id="documents-list"></div>
+      <div id="documents-error"></div>
+      <div class="btn-row">
+        <button class="btn btn-primary" type="submit" id="documents-submit">Carica schede tecniche</button>
+        <button class="btn btn-ghost" type="button" data-action="close-modal">Annulla</button>
+      </div>
+    </form>`, true, {
+    onlyIfDirty: true,
+    message: "Hai selezionato delle schede tecniche non ancora caricate: chiudendo andranno perse.",
+    onDiscard: () => { docUpload = null; },
+  });
+  renderDocUploadList();
+}
+
+function renderDocUploadList() {
+  const box = document.getElementById("documents-list");
+  if (!box || !docUpload) return;
+  if (!docUpload.rows.length) {
+    box.innerHTML = `<p class="hint">Nessun file selezionato: usa il pulsante qui sopra e scegli anche 5-6 PDF in una volta.</p>`;
+    return;
+  }
+  box.innerHTML = docUpload.rows.map((row, i) => `
+    <div class="doc-upload-row ${row.done ? "done" : ""} ${row.error ? "error" : ""}">
+      <div class="field">
+        <label for="doc-name-${i}">Nome documento ${i + 1}</label>
+        <input class="input" id="doc-name-${i}" type="text" data-doc-name="${i}"
+               value="${esc(row.name)}" ${row.done ? "disabled" : ""} />
+        <div class="hint">${esc(row.file.name)} · ${esc(fmtFileSize(row.file.size))}
+          ${row.done ? " · ✅ caricata" : ""}${row.error ? ` · ⚠️ ${esc(row.error)}` : ""}</div>
+      </div>
+      ${row.done ? "" : `<button class="btn btn-ghost btn-sm" type="button"
+        data-action="doc-remove-row" data-index="${i}">Togli</button>`}
+    </div>`).join("");
+}
+
+function handleDocumentsFiles(fileList) {
+  if (!docUpload) return;
+  const files = Array.from(fileList || []);
+  if (!files.length) return;
+  const MAX_AT_ONCE = 20;
+  const accepted = files.slice(0, MAX_AT_ONCE);
+  if (files.length > MAX_AT_ONCE) {
+    toast(`Hai selezionato ${files.length} file: ne carico ${MAX_AT_ONCE} per volta, gli altri in un secondo giro.`, "error");
+  }
+  for (const file of accepted) {
+    docUpload.rows.push({
+      file,
+      name: file.name.replace(/\.[a-zA-Z0-9]{2,5}$/, "").trim() || file.name,
+      done: false,
+      error: "",
+    });
+  }
+  modalDirty = true;
+  renderDocUploadList();
+}
+
+function isAllowedDocumentFile(file) {
+  if (/^(application\/pdf|image\/(jpeg|png|webp|heic|heif))$/i.test(file.type || "")) return true;
+  return /\.(pdf|jpe?g|png|webp|heic|heif)$/i.test(file.name || "");
+}
+
+async function saveDocumentsForm() {
+  if (!docUpload || documentsBusy) return;
+  const pending = docUpload.rows.filter((r) => !r.done);
+  if (!pending.length) {
+    toast("Seleziona prima almeno un file.", "error");
+    return;
+  }
+  const errorBox = document.getElementById("documents-error");
+  if (errorBox) errorBox.innerHTML = "";
+  const submit = document.getElementById("documents-submit");
+  documentsBusy = true;
+  if (submit) { submit.disabled = true; submit.textContent = "Carico…"; }
+  let okCount = 0;
+  try {
+    for (const row of pending) {
+      row.error = "";
+      if (!isAllowedDocumentFile(row.file)) {
+        row.error = "Tipo di file non accettato: usa PDF o una foto (JPG/PNG).";
+        continue;
+      }
+      if (row.file.size > 20 * 1024 * 1024) {
+        row.error = "File troppo grande: massimo 20 MB.";
+        continue;
+      }
+      const name = (row.name || "").trim() || row.file.name;
+      const path = `vehicles/${docUpload.vehicleId}/documents/${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${sanitizeFileName(row.file.name)}`;
+      try {
+        await uploadToBucket(path, row.file);
+        const { error } = await state.supabase.from("vehicle_documents").insert({
+          vehicle_id: docUpload.vehicleId,
+          name,
+          file_path: path,
+          file_name: row.file.name,
+          file_size: row.file.size,
+          mime_type: row.file.type || null,
+        });
+        if (error) throw error;
+        row.done = true;
+        okCount += 1;
+      } catch (error) {
+        await removeFromBucket(path).catch(() => {});
+        row.error = isDocumentsTableMissing(error)
+          ? "Sezione non ancora attivata su Supabase (migrazione-schede-tecniche.sql)."
+          : friendlyError(error);
+      }
+      renderDocUploadList();
+    }
+  } finally {
+    documentsBusy = false;
+    if (submit) { submit.disabled = false; submit.textContent = "Carica schede tecniche"; }
+  }
+  const failed = docUpload.rows.filter((r) => !r.done);
+  if (!failed.length) {
+    docUpload = null;
+    closeModal();
+    toast(okCount === 1 ? "Scheda tecnica caricata." : `${okCount} schede tecniche caricate.`, "success");
+    await refresh();
+    return;
+  }
+  if (errorBox) {
+    errorBox.innerHTML = `<div class="form-error" role="alert">
+      ${okCount ? `${okCount} caricate. ` : ""}${failed.length} non caricate: controlla gli avvisi qui sopra e riprova, oppure togli quei file.</div>`;
+  }
+  if (okCount) { try { await refresh(); } catch { /* elenco aggiornato al prossimo giro */ } }
+}
+
+// Apre la scheda tecnica con URL firmata valida 60 secondi, come i permessi.
+async function openDocumentFile(documentId) {
+  const doc = state.documents.find((d) => d.id === documentId);
+  if (!doc || !doc.file_path) { toast("Nessun file allegato a questa scheda tecnica.", "error"); return; }
+  const win = window.open("", "_blank");
+  if (win) win.opener = null;
+  const { data, error } = await state.supabase.storage
+    .from(STORAGE_BUCKET).createSignedUrl(doc.file_path, 60);
+  if (error || !data) {
+    if (win) win.close();
+    toast("Non riesco ad aprire il file: " + friendlyError(error), "error");
+    return;
+  }
+  if (win) win.location.href = data.signedUrl;
+  else window.location.href = data.signedUrl;
+}
+
+function openRenameDocument(documentId) {
+  const doc = state.documents.find((d) => d.id === documentId);
+  if (!doc) return;
+  openModal(`
+    <h3>✏️ Rinomina scheda tecnica</h3>
+    <p class="modal-sub">File: ${esc(doc.file_name || "")}</p>
+    <form id="rename-document-form" data-document-id="${esc(doc.id)}">
+      <div class="field">
+        <label for="rename-document-name">Nome documento *</label>
+        <input class="input" id="rename-document-name" type="text" required
+               value="${esc(doc.name || "")}" />
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-primary" type="submit">Salva nome</button>
+        <button class="btn btn-ghost" type="button" data-action="close-modal">Annulla</button>
+      </div>
+    </form>`, false, {
+    onlyIfDirty: true,
+    message: "Hai modificato il nome e non hai salvato: chiudendo la modifica andrà persa.",
+  });
+}
+
+async function saveRenameDocument(form) {
+  const documentId = form.dataset.documentId;
+  const name = document.getElementById("rename-document-name").value.trim();
+  if (!name) { toast("Scrivi un nome per il documento.", "error"); return; }
+  try {
+    const { error } = await state.supabase.from("vehicle_documents")
+      .update({ name }).eq("id", documentId);
+    if (error) throw error;
+    closeModal();
+    toast("Nome aggiornato.", "success");
+    await refresh();
+  } catch (error) {
+    toast(friendlyError(error), "error");
+  }
+}
+
+async function deleteDocument(documentId) {
+  const doc = state.documents.find((d) => d.id === documentId);
+  if (!doc) return;
+  const ok = await confirmModal({
+    title: "Eliminare la scheda tecnica?",
+    message: `«${doc.name || doc.file_name || "Documento"}» verrà eliminata definitivamente, insieme al suo file.`,
+    confirmLabel: "Elimina definitivamente",
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    const { error } = await state.supabase.from("vehicle_documents").delete().eq("id", documentId);
+    if (error) throw error;
+    if (doc.file_path) {
+      await removeFromBucket(doc.file_path).catch(() => {
+        toast("Scheda tecnica eliminata, ma il file non è stato rimosso dall'archivio.", "error");
+      });
+    }
+    toast("Scheda tecnica eliminata.", "success");
+    await refresh();
+  } catch (error) {
+    toast(friendlyError(error), "error");
+  }
+}
+
 async function setVehicleArchived(vehicleId, archived) {
   const vehicle = vehicleById(vehicleId);
   if (!vehicle) return;
@@ -4561,6 +4894,24 @@ if (typeof document !== "undefined") {
       case "open-permit-file":
         await openPermitFile(el.dataset.id);
         break;
+      case "add-documents":
+        if (canEdit()) openDocumentsForm(el.dataset.id);
+        break;
+      case "doc-remove-row":
+        if (docUpload && !documentsBusy) {
+          docUpload.rows.splice(Number(el.dataset.index), 1);
+          renderDocUploadList();
+        }
+        break;
+      case "open-document-file":
+        await openDocumentFile(el.dataset.id);
+        break;
+      case "rename-document":
+        if (canEdit()) openRenameDocument(el.dataset.id);
+        break;
+      case "delete-document":
+        if (canEdit()) await deleteDocument(el.dataset.id);
+        break;
       case "send-test-email":
         sendTestEmail();
         break;
@@ -4621,6 +4972,9 @@ if (typeof document !== "undefined") {
         input.focus();
         try { input.setSelectionRange(cursor, cursor); } catch (e) { /* ricerca già aggiornata */ }
       }
+    } else if (event.target.dataset && event.target.dataset.docName !== undefined && docUpload) {
+      const row = docUpload.rows[Number(event.target.dataset.docName)];
+      if (row && !row.done) row.name = event.target.value;
     } else if (event.target.dataset && event.target.dataset.bulkField && bulkState) {
       const row = bulkState.rows[Number(event.target.dataset.bulkIndex)];
       if (row && !row.saved) {
@@ -4704,6 +5058,9 @@ if (typeof document !== "undefined") {
         row.fields[el.dataset.bulkField] = el.value;
         refreshBulkMeta();
       }
+    } else if (el.id === "documents-files") {
+      if (canEdit()) handleDocumentsFiles(el.files);
+      el.value = "";
     } else if (el.id === "scan-file") {
       if (canEdit()) await handleScanFile(el.files[0]);
     } else if (el.id === "scan-vehicle-choice") {
@@ -4754,6 +5111,10 @@ if (typeof document !== "undefined") {
       else { toast("Password aggiornata.", "success"); pageFormDirty = ""; form.reset(); }
     } else if (form.id === "vehicle-form") {
       if (canEdit()) await saveVehicleForm(form);
+    } else if (form.id === "documents-form") {
+      if (canEdit()) await saveDocumentsForm();
+    } else if (form.id === "rename-document-form") {
+      if (canEdit()) await saveRenameDocument(form);
     } else if (form.id === "permit-form") {
       if (canEdit()) await savePermitForm(form);
     } else if (form.id === "scan-confirm-form") {
