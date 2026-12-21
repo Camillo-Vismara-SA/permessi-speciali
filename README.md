@@ -497,3 +497,21 @@ registrare niente nel log).
 - **Errore in SQL Editor rieseguendo schema.sql:** lo script è fatto
   per essere rieseguito; se compare un errore, copia il messaggio
   esatto (senza password) e chiedi aiuto prima di modificare a mano.
+
+## Combinazioni carichi utili e Personalizza
+
+- Sezione **🧮 Combinazioni carichi utili** (di fianco a Veicoli): replica della
+  sezione CARICO della VismarAPP. Scegli trattore e semirimorchio, il carico
+  utile si calcola subito (limite 36/40t, spunta PERMESSO 44 TON dove
+  prevista, box rosso per le combinazioni vietate). Tutti i ruoli la usano.
+- **Impostazioni → 🎨 Personalizza** (solo amministratore): ordine e
+  visibilità delle sezioni del menu (trascina o ⬆️⬇️, interruttore
+  mostra/nascondi; Impostazioni e Profilo sempre visibili), categorie
+  veicoli aggiungi/rinomina/elimina con icona (eliminazione con
+  riassegnazione dei veicoli), trattori/semirimorchi/tare e regole di
+  aggancio modificabili. Vale per tutti gli utenti, vista semplice compresa.
+- Attivazione una tantum: eseguire in SQL Editor
+  `supabase/migrazione-personalizza-combinazioni.sql` (idempotente, seed
+  con i 10 trattori, 19 semirimorchi e le 190 regole della VismarAPP).
+  Finché non è eseguita il portale usa i valori incorporati in sola
+  lettura e Personalizza lo segnala.

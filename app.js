@@ -99,7 +99,7 @@ if (typeof module !== "undefined" && module.exports) {
     activityDetailLines, activityMatches,
     routeHashFor, parseRouteHash, isPortalHistoryEntry, sameHistoryScreen,
     BOOK_MAX_BYTES, bookFileTooBig, normalizeBookText, bookSearchTerms,
-    bookSnippetHTML, isBooksTableMissing };
+    bookSnippetHTML, isBooksTableMissing, comboResult, seedComboRule, normalizeMenuConfig };
 }
 /* ============================================================================
    Lettura automatica GRATUITA dei permessi (OCR nel browser).
@@ -640,10 +640,107 @@ const VEHICLE_TYPE_LABELS = Object.fromEntries(VEHICLE_TYPES.map((t) => [t.value
 
 function vehicleTypeLabel(type) {
   if (!type) return "Altro";
+  const cat = (typeof state!=="undefined"&&state.categories)?state.categories.find(c=>c.slug===type):null;
+  if (cat) return cat.label;
   if (VEHICLE_TYPE_LABELS[type]) return VEHICLE_TYPE_LABELS[type];
   // Tipo personalizzato scritto dall'admin: prima lettera maiuscola.
   const custom = String(type).trim();
   return custom.charAt(0).toUpperCase() + custom.slice(1);
+}
+
+/* Categorie veicoli modificabili dall'admin (Impostazioni -> Personalizza).
+   Finche la migrazione personalizza non e eseguita valgono queste. */
+const DEFAULT_CATEGORIES = VEHICLE_TYPES.map((t,i)=>({id:"seed-"+t.value,slug:t.value,label:t.label,icon:t.value,sort_order:i}));
+function vehicleCategories(){
+  const rows=(typeof state!=="undefined"&&state.categories&&state.categories.length)?state.categories:DEFAULT_CATEGORIES;
+  return [...rows].sort((a,b)=>(a.sort_order??0)-(b.sort_order??0));
+}
+function vehicleTypes(){ return vehicleCategories().map(c=>({value:c.slug,label:c.label})); }
+function categoryBySlug(slug){ return vehicleCategories().find(c=>c.slug===slug)||null; }
+
+/* Menu personalizzabile: ordine/visibilita salvati in DB dall'admin. */
+const MENU_SECTIONS=[
+  {view:"panoramica",label:"Panoramica",icon:"📋",simpleLabel:"🏠 Inizio"},
+  {view:"veicoli",label:"Veicoli",icon:"🚛"},
+  {view:"combinazioni",label:"Combinazioni carichi utili",icon:"🧮"},
+  {view:"libro-tecnico",label:"Libro tecnico",icon:"📖"},
+  {view:"cronologia",label:"Cronologia",icon:"🕘"},
+];
+const DEFAULT_MENU_CONFIG=MENU_SECTIONS.map(m=>({view:m.view,visible:true}));
+function normalizeMenuConfig(cfg){
+  const out=[]; const seen=new Set();
+  (Array.isArray(cfg)?cfg:[]).forEach(r=>{ if(r&&MENU_SECTIONS.some(m=>m.view===r.view)&&!seen.has(r.view)){seen.add(r.view);out.push({view:r.view,visible:r.visible!==false});} });
+  MENU_SECTIONS.forEach(m=>{ if(!seen.has(m.view)) out.push({view:m.view,visible:true}); });
+  return out;
+}
+function menuConfig(){ return normalizeMenuConfig(typeof state!=="undefined"?state.menuConfig:null); }
+function menuSectionVisible(view){ const r=menuConfig().find(x=>x.view===view); return !r||r.visible; }
+
+/* Combinazioni carichi utili: replica sezione CARICO VismarAPP.
+   Seed incorporato; admin puo modificarlo in Personalizza (DB). */
+const COMBO_TRACTORS=[
+ ["t-109","Volvo FMX","109",8540,false],["t-072","Volvo FMX","072",8560,false],
+ ["t-217","Volvo FMX","217",8715,false],["t-220","Renault Linea","220",8000,false],
+ ["t-027","Volvo FH500","027",10300,true],["t-289","Volvo FH650","289",10420,true],
+ ["t-273","Mercedes SLT","273",14610,true],["t-121","Scania R500","121",15615,true],
+ ["t-043","Volvo FH750 no gru","043",13480,true],["t-0431","Volvo FH750 con gru","043.1",20140,true],
+].map((r,i)=>({id:r[0],kind:"tractor",name:r[1],code:r[2],tare_kg:r[3],permit44:r[4],sort_order:i}));
+const COMBO_TRAILERS=[
+ ["s-zorzi125","Zorzi 12.5m","Tutti",6060],["s-zorzi13","Zorzi 13m","106",5850],
+ ["s-merker","Merker 13m","033",7120],["s-biga-corta","Biga corta","097",4900],
+ ["s-biga-lunga","Biga lunga","050",5600],["s-sans-corto","Sansavini corto","85",4820],
+ ["s-sans-lungo","Sansavini lungo","081",6020],["s-carlux","Carlux Telonato","049",7900],
+ ["s-muller","Müller","067",3100],["s-bertoja1","Bertoja 1","222",9600],
+ ["s-bertoja2","Bertoja 2","232",9200],["s-gold1","Goldhofer 1","052",11920],
+ ["s-gold2","Goldhofer 2","100",9900],["s-rigaudo1","Rigaudo 1","040",14920],
+ ["s-rigaudo2","Rigaudo 2","131",9400],["s-rigaudo3","Rigaudo 3","113",12660],
+ ["s-fay1","Faymonville 1","073",14640],["s-fay2","Faymonville 2","283",17400],
+ ["s-nooteboom","Nooteboom","277",29300],
+].map((r,i)=>({id:r[0],kind:"trailer",name:r[1],code:r[2],tare_kg:r[3],permit44:false,sort_order:i}));
+function seedComboRule(tractorId,trailerId){
+  const light=["t-109","t-072","t-217","t-220"], fh750=["t-043","t-0431"];
+  const mid=["t-027","t-289","t-273"];
+  if(trailerId==="s-biga-corta"||trailerId==="s-biga-lunga") return {status:"allowed",limit_tons:36};
+  if(trailerId==="s-fay1") return {status:"allowed",limit_tons:light.includes(tractorId)?36:40};
+  if(trailerId==="s-muller"){
+    if(tractorId==="t-109"||tractorId==="t-220"||mid.includes(tractorId)) return {status:"forbidden",limit_tons:40};
+    return {status:"allowed",limit_tons:36};
+  }
+  if(trailerId==="s-gold1"||trailerId==="s-nooteboom")
+    return fh750.includes(tractorId)?{status:"allowed",limit_tons:40}:{status:"forbidden",limit_tons:40};
+  if((trailerId==="s-zorzi13"||trailerId==="s-merker")&&fh750.includes(tractorId))
+    return {status:"forbidden",limit_tons:40};
+  return {status:"allowed",limit_tons:40};
+}
+const SEED_COMBO_RULES=[];
+COMBO_TRACTORS.forEach(t=>COMBO_TRAILERS.forEach(tr=>{
+  const r=seedComboRule(t.id,tr.id);
+  SEED_COMBO_RULES.push({tractor_id:t.id,trailer_id:tr.id,status:r.status,limit_tons:r.limit_tons});
+}));
+function comboVehicles(kind){
+  const rows=(typeof state!=="undefined"&&state.comboVehicles&&state.comboVehicles.length)?state.comboVehicles:[...COMBO_TRACTORS,...COMBO_TRAILERS];
+  return rows.filter(v=>v.kind===kind).sort((a,b)=>(a.sort_order??0)-(b.sort_order??0));
+}
+function comboRule(tractorId,trailerId){
+  const rules=(typeof state!=="undefined"&&state.comboRules&&state.comboRules.length)?state.comboRules:SEED_COMBO_RULES;
+  return rules.find(r=>r.tractor_id===tractorId&&r.trailer_id===trailerId)||{status:"allowed",limit_tons:40};
+}
+function comboResult(tractor,trailer,permit44Checked){
+  if(!tractor||!trailer) return null;
+  const rule=comboRule(tractor.id,trailer.id);
+  const tara=Number(tractor.tare_kg||0)+Number(trailer.tare_kg||0);
+  if(rule.status==="forbidden") return {forbidden:true,tara,limitTons:null,useful:null,permit44Eligible:false};
+  const baseLimit=Number(rule.limit_tons)===36?36:40;
+  const eligible=Boolean(tractor.permit44)&&baseLimit!==36;
+  const limitTons=eligible&&permit44Checked?44:baseLimit;
+  return {forbidden:false,tara,baseLimit,limitTons,useful:limitTons*1000-tara,permit44Eligible:eligible};
+}
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { ...module.exports, COMBO_TRACTORS, COMBO_TRAILERS, SEED_COMBO_RULES, DEFAULT_CATEGORIES };
+}
+function isCustomizeTableMissing(error){
+  const text=`${error&&error.code?error.code:""} ${error&&error.message?error.message:""}`;
+  return /42P01|PGRST205|portal_customization|vehicle_categories|combination_vehicles|combination_rules/i.test(text);
 }
 
 const ICON_INK = "#232323";
@@ -821,6 +918,8 @@ function vehicleIconSVG(icon, label = "") {
 }
 
 function defaultIconForType(type) {
+  const cat = categoryBySlug(type);
+  if (cat && VEHICLE_ICONS[cat.icon]) return cat.icon;
   return VEHICLE_ICONS[type] ? type : "altro";
 }
 
@@ -843,6 +942,10 @@ const state = {
   books: [],                // libri tecnici (PDF grandi con ricerca parole)
   booksMissing: false,      // true finché la migrazione libro tecnico non è eseguita
   booksError: "",
+  categories: [], menuConfig: null, comboVehicles: [], comboRules: [],
+  customizeMissing: false, customizeError: "",
+  comboTractorId: "", comboTrailerId: "", comboPermit44: false,
+  comboRuleTractorId: "",
   bookSearch: "",
   bookSearchBookId: "tutti",
   bookResults: [],
@@ -856,7 +959,7 @@ const state = {
     orange_threshold_days: DEFAULT_ORANGE_THRESHOLD,
     expired_reminders_enabled: true,
   },
-  view: "panoramica",       // panoramica | veicoli | veicolo | libro-tecnico | cronologia | impostazioni | profilo
+  view: "panoramica",       // panoramica | veicoli | veicolo | combinazioni | libro-tecnico | cronologia | impostazioni | profilo
   activity: {               // cronologia eventi (solo admin, caricata su richiesta)
     items: [], loaded: false, loading: false, missing: false, error: "",
     hasMore: false, search: "", actionFilter: "tutti", entityFilter: "tutti",
@@ -1001,7 +1104,7 @@ function simpleViewToggleHTML(extraClass = "") {
    («Chiudere senza salvare?»); se l'utente resta, la cronologia è
    già a posto. Filtri e ricerca non creano voci. */
 
-const HISTORY_VIEWS = ["panoramica", "veicoli", "veicolo", "libro-tecnico", "cronologia", "impostazioni", "profilo"];
+const HISTORY_VIEWS = ["panoramica", "veicoli", "veicolo", "combinazioni", "libro-tecnico", "cronologia", "impostazioni", "profilo"];
 
 function routeHashFor(view, vehicleId) {
   if (view === "veicolo" && vehicleId) return `#/veicolo/${encodeURIComponent(vehicleId)}`;
@@ -1011,7 +1114,7 @@ function routeHashFor(view, vehicleId) {
 // Solo i nostri hash (#/...): l'hash di invito/reset Supabase
 // (#access_token=...&type=invite) non viene mai interpretato come rotta.
 function parseRouteHash(hash) {
-  const match = /^#\/(panoramica|veicoli|libro-tecnico|cronologia|impostazioni|profilo)$/.exec(hash || "");
+  const match = /^#\/(panoramica|veicoli|combinazioni|libro-tecnico|cronologia|impostazioni|profilo)$/.exec(hash || "");
   if (match) return { view: match[1], vehicleId: null };
   const vehicle = /^#\/veicolo\/([^/]+)$/.exec(hash || "");
   if (vehicle) {
@@ -1069,6 +1172,8 @@ function validatedView(view, vehicleId, trustVehicle = false) {
   if (!HISTORY_VIEWS.includes(view)) return { view: "panoramica", vehicleId: null };
   if (view === "impostazioni" && !isAdmin()) return { view: "panoramica", vehicleId: null };
   if (view === "cronologia" && !canViewHistory()) return { view: "panoramica", vehicleId: null };
+  if (MENU_SECTIONS.some(m=>m.view===view) && !menuSectionVisible(view) && view!=="panoramica")
+    return { view: "panoramica", vehicleId: null };
   if (view === "veicolo") {
     if (!vehicleId) return { view: "veicoli", vehicleId: null };
     if (!trustVehicle && state.vehicles.length && !vehicleById(vehicleId)) {
@@ -1722,13 +1827,18 @@ async function loadData() {
   const sb = state.supabase;
   const userId = state.session.user.id;
 
-  const [profileRes, vehiclesRes, permitsRes, settingsRes, documentsRes, booksRes] = await Promise.all([
+  const [profileRes, vehiclesRes, permitsRes, settingsRes, documentsRes, booksRes,
+         customRes, categoriesRes, comboVehiclesRes, comboRulesRes] = await Promise.all([
     sb.from("profiles").select("*").eq("id", userId).maybeSingle(),
     sb.from("vehicles").select("*").order("name"),
     sb.from("permits").select("*").order("expiry_date"),
     sb.from("notification_settings").select("*").eq("id", 1).maybeSingle(),
     sb.from("vehicle_documents").select("*").order("name"),
     sb.from("technical_books").select("*").order("title"),
+    sb.from("portal_customization").select("*").eq("id", 1).maybeSingle(),
+    sb.from("vehicle_categories").select("*").order("sort_order"),
+    sb.from("combination_vehicles").select("*").order("sort_order"),
+    sb.from("combination_rules").select("*"),
   ]);
   for (const res of [profileRes, vehiclesRes, permitsRes]) {
     if (res.error) throw res.error;
@@ -1757,6 +1867,21 @@ async function loadData() {
     state.books = booksRes.data || [];
     state.booksMissing = false;
     state.booksError = "";
+  }
+  // Personalizzazione (menu, categorie, combinazioni): tabella assente
+  // = valori incorporati, portale funzionante, avviso in Impostazioni.
+  const customErr = [customRes, categoriesRes, comboVehiclesRes, comboRulesRes].find(r=>r.error);
+  if (customErr) {
+    state.categories = []; state.menuConfig = null;
+    state.comboVehicles = []; state.comboRules = [];
+    state.customizeMissing = isCustomizeTableMissing(customErr.error);
+    state.customizeError = state.customizeMissing ? "" : friendlyError(customErr.error);
+  } else {
+    state.customizeMissing = false; state.customizeError = "";
+    state.menuConfig = customRes.data ? customRes.data.menu_config : null;
+    state.categories = categoriesRes.data || [];
+    state.comboVehicles = comboVehiclesRes.data || [];
+    state.comboRules = comboRulesRes.data || [];
   }
   // Le impostazioni servono a tutti per la soglia arancione; se la lettura
   // non è consentita si usano i valori di default senza bloccare il portale.
@@ -1994,16 +2119,11 @@ function renderApp() {
   }
   const me = state.profile;
   const simple = isSimpleView();
-  const tabs = simple ? [
-    ["panoramica", "🏠 Inizio"],
-    ["veicoli", "🚛 Veicoli"],
-    ["libro-tecnico", "📖 Libro tecnico"],
-  ] : [
-    ["panoramica", "📋 Panoramica"],
-    ["veicoli", "🚛 Veicoli"],
-    ["libro-tecnico", "📖 Libro tecnico"],
-  ];
-  if (canViewHistory()) tabs.push(["cronologia", "🕘 Cronologia"]);
+  const tabs = menuConfig().filter(r=>r.visible).map(r=>{
+    const m = MENU_SECTIONS.find(x=>x.view===r.view);
+    if (r.view==="cronologia" && !canViewHistory()) return null;
+    return [r.view, simple && m.simpleLabel ? m.simpleLabel : `${m.icon} ${m.label}`];
+  }).filter(Boolean);
   if (isAdmin()) tabs.push(["impostazioni", "⚙️ Impostazioni"]);
   tabs.push(["profilo", "👤 Profilo"]);
   const activeTab = state.view === "veicolo" ? "veicoli" : state.view;
@@ -2050,6 +2170,7 @@ function renderView() {
   switch (state.view) {
     case "veicoli": return isSimpleView() ? viewSimpleVehicles() : viewVehicles();
     case "veicolo": return viewVehicleDetail();
+    case "combinazioni": return viewCombinations();
     case "libro-tecnico": return viewTechnicalBooks();
     case "cronologia": return canViewHistory() ? viewActivityLog() : viewPanoramica();
     case "impostazioni": return isAdmin() ? viewSettings() : viewPanoramica();
@@ -2088,12 +2209,15 @@ function vehicleChipsHTML(vehicle) {
 
 function simpleQuickActionsHTML() {
   return `<div class="simple-actions">
-    <button class="btn btn-ghost simple-action" data-action="goto" data-view="libro-tecnico">📖 Libro tecnico</button>
+    ${menuConfig().filter(r=>r.visible && ["combinazioni","libro-tecnico"].includes(r.view)).map(r=>{
+      const m=MENU_SECTIONS.find(x=>x.view===r.view);
+      return `<button class="btn btn-ghost simple-action" data-action="goto" data-view="${r.view}">${m.icon} ${m.label}</button>`;
+    }).join("")}
     ${canEdit() ? `
       <button class="btn btn-green simple-action" data-action="scan-permit">📄 Carica permesso e leggi dati</button>
       <button class="btn btn-green simple-action" data-action="scan-bulk">📚 Carica tanti permessi insieme</button>
       <button class="btn btn-primary simple-action" data-action="new-vehicle">➕ Nuovo veicolo</button>` : ""}
-    ${canViewHistory() ? `<button class="btn btn-ghost simple-action" data-action="goto" data-view="cronologia">🕘 Cronologia</button>` : ""}
+    ${canViewHistory() && menuSectionVisible("cronologia") ? `<button class="btn btn-ghost simple-action" data-action="goto" data-view="cronologia">🕘 Cronologia</button>` : ""}
     ${isAdmin() ? `<button class="btn btn-ghost simple-action" data-action="goto" data-view="impostazioni">⚙️ Impostazioni</button>` : ""}
   </div>`;
 }
@@ -2645,6 +2769,7 @@ function activityEntityLabel(entity) {
     permit: "Permesso",
     vehicle_document: "Scheda tecnica",
     technical_book: "Libro tecnico",
+    customization: "Personalizza",
     profile: "Profilo",
     notification_settings: "Impostazioni",
   }[entity] || entity || "";
@@ -2892,6 +3017,7 @@ function viewActivityLog() {
     ["permit", "📄 Permessi"],
     ["vehicle_document", "📐 Schede tecniche"],
     ["technical_book", "📖 Libro tecnico"],
+    ["customization", "🎨 Personalizza"],
     ["profile", "👤 Profili"],
     ["notification_settings", "⚙️ Impostazioni"],
   ].map(([value, label]) => `<option value="${value}" ${act.entityFilter === value ? "selected" : ""}>${label}</option>`).join("");
@@ -2931,6 +3057,244 @@ function viewActivityLog() {
 }
 
 /* ----------------------------- Impostazioni ----------------------------- */
+
+/* ---------------- Combinazioni carichi utili ---------------- */
+function comboOptionLabel(v){ return `${v.name} (${v.code}) - ${v.tare_kg}kg`; }
+function viewCombinations(){
+  const tractors=comboVehicles("tractor"), trailers=comboVehicles("trailer");
+  if(!tractors.find(v=>v.id===state.comboTractorId)) state.comboTractorId=tractors[0]?.id||"";
+  if(!trailers.find(v=>v.id===state.comboTrailerId)) state.comboTrailerId=trailers[0]?.id||"";
+  const tractor=tractors.find(v=>v.id===state.comboTractorId);
+  const trailer=trailers.find(v=>v.id===state.comboTrailerId);
+  const res=comboResult(tractor,trailer,state.comboPermit44);
+  const opts=(rows,sel)=>rows.map(v=>`<option value="${esc(v.id)}" ${v.id===sel?"selected":""}>${esc(comboOptionLabel(v))}</option>`).join("");
+  let resultHTML="";
+  if(res&&res.forbidden){
+    resultHTML=`<div class="combo-forbidden" role="alert">⚠️ COMBINAZIONE VIETATA</div>`;
+  }else if(res){
+    resultHTML=`<div class="combo-result">
+      <div class="combo-useful-label">CARICO UTILE MASSIMO</div>
+      <div class="combo-useful">${res.useful.toLocaleString("it-CH")} kg</div>
+      <div class="combo-tara">TARA TOTALE: ${res.tara.toLocaleString("it-CH")} kg</div>
+      <div class="combo-limit">Calcolato su ${res.limitTons} ton</div>
+    </div>`;
+  }
+  return `<h2>🧮 Combinazioni carichi utili</h2>
+  <p class="lead">Scegli trattore e semirimorchio: il carico utile si calcola subito.</p>
+  ${state.customizeMissing?`<div class="form-ok">Valori incorporati dalla tua VismarAPP. Per modificarli da Impostazioni → 🎨 Personalizza va eseguita una volta sola la migrazione su Supabase (migrazione-personalizza-combinazioni.sql).</div>`:""}
+  <div class="card combo-card">
+    <div class="form-grid">
+      <div class="field"><label for="combo-tractor">TRATTORE A SELLA</label>
+        <select class="input combo-select" id="combo-tractor">${opts(tractors,state.comboTractorId)}</select></div>
+      <div class="field"><label for="combo-trailer">SEMIRIMORCHIO</label>
+        <select class="input combo-select" id="combo-trailer">${opts(trailers,state.comboTrailerId)}</select></div>
+    </div>
+    ${res&&res.permit44Eligible?`<label class="combo-permit44">
+      <input type="checkbox" id="combo-permit44" ${state.comboPermit44?"checked":""} />
+      <span>PERMESSO 44 TON</span></label>`:""}
+    ${resultHTML}
+    <p class="small muted">Supporto ausiliario, non sostituisce la documentazione ufficiale.</p>
+  </div>`;
+}
+
+/* ---------------- Personalizza (solo admin) ---------------- */
+function personalizeNoticeHTML(){
+  if(state.customizeMissing) return `<div class="form-error" role="alert">🎨 Personalizza va accesa una volta sola su Supabase: esegui <strong>migrazione-personalizza-combinazioni.sql</strong> in SQL Editor. Finché non la esegui, il portale usa i valori incorporati e qui non si può salvare.</div>`;
+  if(state.customizeError) return `<div class="form-error" role="alert">${esc(state.customizeError)}</div>`;
+  return "";
+}
+function viewPersonalizeCards(){
+  const dis=state.customizeMissing?"disabled":"";
+  const cfg=menuConfig();
+  const menuRows=cfg.map((r,i)=>{
+    const m=MENU_SECTIONS.find(x=>x.view===r.view);
+    return `<div class="custom-row" draggable="${state.customizeMissing?"false":"true"}" data-menu-row="${r.view}">
+      <span class="drag-handle" aria-hidden="true">⠿</span>
+      <span class="custom-row-main"><strong>${m.icon} ${m.label}</strong></span>
+      <button class="btn btn-ghost btn-sm" type="button" data-action="menu-move" data-view="${r.view}" data-dir="-1" ${dis} ${i===0?"disabled":""} aria-label="Sposta su ${m.label}">⬆️</button>
+      <button class="btn btn-ghost btn-sm" type="button" data-action="menu-move" data-view="${r.view}" data-dir="1" ${dis} ${i===cfg.length-1?"disabled":""} aria-label="Sposta giù ${m.label}">⬇️</button>
+      <label class="switch" title="Mostra nel menu"><input type="checkbox" data-menu-visible="${r.view}" ${r.visible?"checked":""} ${dis} aria-label="Mostra ${m.label} nel menu"/><span class="switch-track" aria-hidden="true"></span></label>
+    </div>`;
+  }).join("");
+  const catRows=vehicleCategories().map(c=>{
+    const used=state.vehicles.filter(v=>v.type===c.slug).length;
+    return `<div class="custom-row"><span class="custom-row-main"><strong>${esc(c.label)}</strong>
+      <span class="muted small">icona ${esc(c.icon)} · ${used} veicoli</span></span>
+      <button class="btn btn-ghost btn-sm" type="button" data-action="edit-category" data-id="${esc(c.id)}" ${dis}>✏️ Modifica</button>
+      <button class="btn btn-red btn-sm" type="button" data-action="delete-category" data-id="${esc(c.id)}" ${dis}>🗑️ Elimina</button></div>`;
+  }).join("");
+  const comboRows=(kind)=>comboVehicles(kind).map(v=>`<div class="custom-row">
+    <span class="custom-row-main"><strong>${esc(comboOptionLabel(v))}</strong>
+    ${kind==="tractor"&&v.permit44?'<span class="muted small">· permesso 44t possibile</span>':""}</span>
+    <button class="btn btn-ghost btn-sm" type="button" data-action="edit-combo-vehicle" data-id="${esc(v.id)}" ${dis}>✏️ Modifica</button>
+    <button class="btn btn-red btn-sm" type="button" data-action="delete-combo-vehicle" data-id="${esc(v.id)}" ${dis}>🗑️ Elimina</button></div>`).join("");
+  const tractors=comboVehicles("tractor"), trailers=comboVehicles("trailer");
+  if(!tractors.find(v=>v.id===state.comboRuleTractorId)) state.comboRuleTractorId=tractors[0]?.id||"";
+  const ruleRows=trailers.map(tr=>{
+    const r=comboRule(state.comboRuleTractorId,tr.id);
+    const val=r.status==="forbidden"?"forbidden":String(r.limit_tons);
+    return `<div class="custom-row"><span class="custom-row-main"><strong>${esc(tr.name)} (${esc(tr.code)})</strong></span>
+    <select class="input custom-rule-select" data-combo-rule="${esc(tr.id)}" ${dis} aria-label="Regola per ${esc(tr.name)}">
+      <option value="40" ${val==="40"?"selected":""}>Valida · 40 ton</option>
+      <option value="36" ${val==="36"?"selected":""}>Valida · 36 ton</option>
+      <option value="forbidden" ${val==="forbidden"?"selected":""}>⚠️ Vietata</option>
+    </select></div>`;
+  }).join("");
+  return `
+  <div class="card"><h3>🎨 Personalizza</h3>
+    <p class="card-sub">Qui muovi tu le cose dove vuoi, senza toccare il codice. Le modifiche valgono per tutti gli utenti.</p>
+    ${personalizeNoticeHTML()}
+    <h4>Ordine e visibilità delle sezioni del menu</h4>
+    <p class="card-sub">Trascina le righe oppure usa ⬆️ ⬇️. L'interruttore mostra/nasconde la sezione. Impostazioni e Profilo restano sempre visibili, così non resti mai fuori.</p>
+    ${menuRows}
+  </div>
+  <div class="card"><h3>🚛 Categorie veicoli</h3>
+    <p class="card-sub">Aggiungi, rinomina o elimina le categorie: si aggiornano in modulo veicolo, filtri e ricerca.</p>
+    ${catRows}
+    <div class="mt"><button class="btn btn-primary" type="button" data-action="add-category" ${dis}>➕ Aggiungi categoria</button></div>
+  </div>
+  <div class="card"><h3>🧮 Combinazioni carichi utili — mezzi e regole</h3>
+    <p class="card-sub">Trattori, semirimorchi, tare e regole di aggancio della sezione Combinazioni.</p>
+    <h4>Trattori a sella</h4>${comboRows("tractor")}
+    <div class="mt"><button class="btn btn-primary" type="button" data-action="add-combo-vehicle" data-kind="tractor" ${dis}>➕ Aggiungi trattore</button></div>
+    <h4 class="mt">Semirimorchi</h4>${comboRows("trailer")}
+    <div class="mt"><button class="btn btn-primary" type="button" data-action="add-combo-vehicle" data-kind="trailer" ${dis}>➕ Aggiungi semirimorchio</button></div>
+    <h4 class="mt">Regole per trattore</h4>
+    <div class="field"><label for="combo-rule-tractor">Trattore</label>
+      <select class="input" id="combo-rule-tractor" ${dis}>${tractors.map(v=>`<option value="${esc(v.id)}" ${v.id===state.comboRuleTractorId?"selected":""}>${esc(comboOptionLabel(v))}</option>`).join("")}</select></div>
+    ${ruleRows}
+  </div>`;
+}
+
+async function saveMenuConfig(cfg){
+  const {error}=await state.supabase.from("portal_customization")
+    .upsert({id:1,menu_config:normalizeMenuConfig(cfg)},{onConflict:"id"});
+  if(error){ toast(friendlyError(error),"error"); await refresh(); return; }
+  state.menuConfig=normalizeMenuConfig(cfg);
+  toast("Menu aggiornato per tutti.","success"); renderApp();
+}
+async function moveMenuSection(view,dir){
+  const cfg=menuConfig(); const i=cfg.findIndex(r=>r.view===view); const j=i+dir;
+  if(i<0||j<0||j>=cfg.length) return;
+  [cfg[i],cfg[j]]=[cfg[j],cfg[i]]; await saveMenuConfig(cfg);
+}
+function openCategoryForm(cat){
+  const icons=Object.keys(VEHICLE_ICONS);
+  openModal(`<h3>${cat?"✏️ Modifica categoria":"➕ Nuova categoria"}</h3>
+  <form id="category-form"><input type="hidden" id="category-id" value="${esc(cat?.id||"")}"/>
+    <div class="field"><label for="category-label">Nome categoria *</label>
+    <input class="input" id="category-label" required value="${esc(cat?.label||"")}" placeholder="Es. Trattore a sella"/></div>
+    <div class="field"><label for="category-icon">Icona</label>
+    <select class="input" id="category-icon">${icons.map(k=>`<option value="${k}" ${cat&&cat.icon===k?"selected":""}>${k}</option>`).join("")}</select></div>
+    <div class="btn-row"><button class="btn btn-ghost" type="button" data-action="close-modal">Annulla</button>
+    <button class="btn btn-primary" type="submit">Salva categoria</button></div></form>`,false,{onlyIfDirty:true});
+}
+async function saveCategoryForm(){
+  const id=document.getElementById("category-id").value;
+  const label=document.getElementById("category-label").value.trim();
+  const icon=document.getElementById("category-icon").value;
+  if(!label) return;
+  let error;
+  if(id){ ({error}=await state.supabase.from("vehicle_categories").update({label,icon}).eq("id",id)); }
+  else{
+    let slug=normalizeText(label).replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"")||"categoria";
+    if(categoryBySlug(slug)) slug=slug+"-"+Date.now().toString(36);
+    ({error}=await state.supabase.from("vehicle_categories")
+      .insert({slug,label,icon,sort_order:vehicleCategories().length}));
+  }
+  if(error){ toast(friendlyError(error),"error"); return; }
+  closeModal(); toast("Categoria salvata.","success"); await refresh();
+}
+async function deleteCategory(id){
+  const cat=vehicleCategories().find(c=>c.id===id); if(!cat) return;
+  const used=state.vehicles.filter(v=>v.type===cat.slug);
+  const others=vehicleCategories().filter(c=>c.id!==id);
+  if(used.length&&!others.length){ toast("È l'unica categoria e ha veicoli: aggiungine un'altra prima.","error"); return; }
+  openModal(`<h3>🗑️ Elimina categoria «${esc(cat.label)}»</h3>
+  ${used.length?`<p class="modal-sub">${used.length} veicoli usano questa categoria. Scegli dove spostarli: nessun veicolo resta senza categoria.</p>
+  <div class="field"><label for="category-reassign">Sposta i veicoli in</label>
+  <select class="input" id="category-reassign">${others.map(c=>`<option value="${esc(c.slug)}">${esc(c.label)}</option>`).join("")}</select></div>`
+  :`<p class="modal-sub">Nessun veicolo usa questa categoria.</p>`}
+  <div class="btn-row"><button class="btn btn-ghost" type="button" data-action="close-modal">Annulla</button>
+  <button class="btn btn-red" type="button" data-action="confirm-delete-category" data-id="${esc(id)}">Elimina categoria</button></div>`);
+}
+async function confirmDeleteCategory(id){
+  const cat=vehicleCategories().find(c=>c.id===id); if(!cat) return;
+  const sel=document.getElementById("category-reassign");
+  if(sel){
+    const {error}=await state.supabase.from("vehicles").update({type:sel.value}).eq("type",cat.slug);
+    if(error){ toast(friendlyError(error),"error"); return; }
+  }
+  const {error}=await state.supabase.from("vehicle_categories").delete().eq("id",id);
+  if(error){ toast(friendlyError(error),"error"); return; }
+  closeModal(); toast("Categoria eliminata.","success"); await refresh();
+}
+function openComboVehicleForm(v,kind){
+  const k=v?v.kind:kind;
+  openModal(`<h3>${v?"✏️ Modifica":"➕ Aggiungi"} ${k==="tractor"?"trattore":"semirimorchio"}</h3>
+  <form id="combo-vehicle-form"><input type="hidden" id="combo-vehicle-id" value="${esc(v?.id||"")}"/>
+  <input type="hidden" id="combo-vehicle-kind" value="${k}"/>
+    <div class="field"><label for="combo-vehicle-name">Nome *</label>
+    <input class="input" id="combo-vehicle-name" required value="${esc(v?.name||"")}" placeholder="Es. Volvo FMX"/></div>
+    <div class="form-grid">
+      <div class="field"><label for="combo-vehicle-code">Codice / flotta *</label>
+      <input class="input" id="combo-vehicle-code" required value="${esc(v?.code||"")}" placeholder="Es. 109"/></div>
+      <div class="field"><label for="combo-vehicle-tare">Tara (kg) *</label>
+      <input class="input" id="combo-vehicle-tare" type="number" min="0" step="1" required value="${esc(v?.tare_kg??"")}"/></div>
+    </div>
+    ${k==="tractor"?`<label class="combo-permit44"><input type="checkbox" id="combo-vehicle-44" ${v&&v.permit44?"checked":""}/><span>Può usare il PERMESSO 44 TON</span></label>`:""}
+    <div class="btn-row"><button class="btn btn-ghost" type="button" data-action="close-modal">Annulla</button>
+    <button class="btn btn-primary" type="submit">Salva</button></div></form>`,false,{onlyIfDirty:true});
+}
+async function saveComboVehicleForm(){
+  const id=document.getElementById("combo-vehicle-id").value;
+  const kind=document.getElementById("combo-vehicle-kind").value;
+  const row={kind,name:document.getElementById("combo-vehicle-name").value.trim(),
+    code:document.getElementById("combo-vehicle-code").value.trim(),
+    tare_kg:Number(document.getElementById("combo-vehicle-tare").value),
+    permit44:kind==="tractor"&&Boolean(document.getElementById("combo-vehicle-44")?.checked)};
+  if(!row.name||!row.code||!Number.isFinite(row.tare_kg)||row.tare_kg<0){ toast("Controlla nome, codice e tara.","error"); return; }
+  let error, newId=id;
+  if(id){ ({error}=await state.supabase.from("combination_vehicles").update(row).eq("id",id)); }
+  else{
+    row.sort_order=comboVehicles(kind).length;
+    const res=await state.supabase.from("combination_vehicles").insert(row).select("id").single();
+    error=res.error; newId=res.data?.id;
+    if(!error&&newId){
+      // Regole di partenza per il nuovo mezzo: valide 40t con tutti.
+      const others=comboVehicles(kind==="tractor"?"trailer":"tractor");
+      const rules=others.map(o=>kind==="tractor"
+        ?{tractor_id:newId,trailer_id:o.id,status:"allowed",limit_tons:40}
+        :{tractor_id:o.id,trailer_id:newId,status:"allowed",limit_tons:40});
+      if(rules.length) ({error}=await state.supabase.from("combination_rules").insert(rules));
+    }
+  }
+  if(error){ toast(friendlyError(error),"error"); return; }
+  closeModal(); toast("Mezzo salvato.","success"); await refresh();
+}
+async function deleteComboVehicle(id){
+  const v=[...comboVehicles("tractor"),...comboVehicles("trailer")].find(x=>x.id===id); if(!v) return;
+  openModal(`<h3>🗑️ Elimina mezzo</h3><p class="modal-sub">Eliminare «${esc(comboOptionLabel(v))}» dalle combinazioni? Le sue regole vengono eliminate con lui.</p>
+  <div class="btn-row"><button class="btn btn-ghost" type="button" data-action="close-modal">Annulla</button>
+  <button class="btn btn-red" type="button" data-action="confirm-delete-combo-vehicle" data-id="${esc(id)}">Elimina</button></div>`);
+}
+async function confirmDeleteComboVehicle(id){
+  const {error}=await state.supabase.from("combination_vehicles").delete().eq("id",id);
+  if(error){ toast(friendlyError(error),"error"); return; }
+  closeModal(); toast("Mezzo eliminato.","success"); await refresh();
+}
+async function saveComboRule(trailerId,value){
+  const row={tractor_id:state.comboRuleTractorId,trailer_id:trailerId,
+    status:value==="forbidden"?"forbidden":"allowed",
+    limit_tons:value==="36"?36:40};
+  const {error}=await state.supabase.from("combination_rules")
+    .upsert(row,{onConflict:"tractor_id,trailer_id"});
+  if(error){ toast(friendlyError(error),"error"); await refresh(); return; }
+  const i=state.comboRules.findIndex(r=>r.tractor_id===row.tractor_id&&r.trailer_id===row.trailer_id);
+  if(i>=0) state.comboRules[i]={...state.comboRules[i],...row}; else state.comboRules.push(row);
+  toast("Regola salvata.","success");
+}
+
 
 function viewSettings() {
   const s = state.settings;
@@ -3036,7 +3400,8 @@ function viewSettings() {
         <thead><tr><th>Nome</th><th>Email</th><th>Ruolo</th><th>🕘 Vede la Cronologia</th><th>Stato</th><th>Azioni</th></tr></thead>
         <tbody>${state.profiles.map(profileRowHTML).join("")}</tbody>
       </table></div>` : emptyHTML("Nessun profilo trovato.")}
-    </div>`;
+    </div>
+    ${viewPersonalizeCards()}`;
 }
 
 function profileRowHTML(profile) {
@@ -3258,7 +3623,7 @@ function confirmModal({ title, message, confirmLabel = "Conferma", danger = fals
 // vehicle = null per nuovo veicolo.
 function openVehicleForm(vehicle = null) {
   const isEdit = Boolean(vehicle);
-  const knownType = vehicle && VEHICLE_TYPE_LABELS[vehicle.type] ? vehicle.type : null;
+  const knownType = vehicle && categoryBySlug(vehicle.type) ? vehicle.type : null;
   const selectedType = vehicle ? (knownType || "altro") : "autogru";
   const customType = vehicle && !knownType ? vehicle.type : "";
   const selectedIcon = vehicle && VEHICLE_ICONS[vehicle.icon]
@@ -3266,7 +3631,7 @@ function openVehicleForm(vehicle = null) {
     : defaultIconForType(selectedType === "altro" ? customType : selectedType);
 
   const typeOptions = [
-    ...VEHICLE_TYPES.map((t) => `<option value="${t.value}" ${selectedType === t.value ? "selected" : ""}>${t.label}</option>`),
+    ...vehicleTypes().map((t) => `<option value="${t.value}" ${selectedType === t.value ? "selected" : ""}>${t.label}</option>`),
     `<option value="altro" ${selectedType === "altro" ? "selected" : ""}>Altro (scrivi tu)</option>`,
   ].join("");
 
@@ -3855,7 +4220,7 @@ function openScanConfirmForm() {
   const chosenVehicle = preset || matched;
   const numVal = (v) => (v === null || v === undefined ? "" : fmtNum(v));
   const typeOptions = [
-    ...VEHICLE_TYPES.map((t) => `<option value="${t.value}" ${f.vehicleType === t.value ? "selected" : ""}>${t.label}</option>`),
+    ...vehicleTypes().map((t) => `<option value="${t.value}" ${f.vehicleType === t.value ? "selected" : ""}>${t.label}</option>`),
     `<option value="altro">Altro (scrivi tu)</option>`,
   ].join("");
   const existingOptions = state.vehicles
@@ -4268,7 +4633,7 @@ function bulkRowHTML(row, index, classification) {
   const f = row.fields;
   const typeOptions = [
     `<option value="" ${!f.vehicleType ? "selected" : ""}>Tipo non letto</option>`,
-    ...VEHICLE_TYPES.map((t) =>
+    ...vehicleTypes().map((t) =>
       `<option value="${t.value}" ${f.vehicleType === t.value ? "selected" : ""}>${t.label}</option>`),
     `<option value="altro" ${f.vehicleType === "altro" ? "selected" : ""}>Altro</option>`,
   ].join("");
@@ -6012,6 +6377,37 @@ if (typeof document !== "undefined") {
       case "delete-document":
         if (canEdit()) await deleteDocument(el.dataset.id);
         break;
+      case "menu-move":
+        if (isAdmin()) await moveMenuSection(el.dataset.view, Number(el.dataset.dir));
+        break;
+      case "add-category":
+        if (isAdmin()) openCategoryForm(null);
+        break;
+      case "edit-category": {
+        const cat = vehicleCategories().find(c=>c.id===el.dataset.id);
+        if (isAdmin() && cat) openCategoryForm(cat);
+        break;
+      }
+      case "delete-category":
+        if (isAdmin()) await deleteCategory(el.dataset.id);
+        break;
+      case "confirm-delete-category":
+        if (isAdmin()) await confirmDeleteCategory(el.dataset.id);
+        break;
+      case "add-combo-vehicle":
+        if (isAdmin()) openComboVehicleForm(null, el.dataset.kind);
+        break;
+      case "edit-combo-vehicle": {
+        const v=[...comboVehicles("tractor"),...comboVehicles("trailer")].find(x=>x.id===el.dataset.id);
+        if (isAdmin() && v) openComboVehicleForm(v);
+        break;
+      }
+      case "delete-combo-vehicle":
+        if (isAdmin()) await deleteComboVehicle(el.dataset.id);
+        break;
+      case "confirm-delete-combo-vehicle":
+        if (isAdmin()) await confirmDeleteComboVehicle(el.dataset.id);
+        break;
       case "add-book":
         if (canEdit()) openBookForm();
         break;
@@ -6225,6 +6621,21 @@ if (typeof document !== "undefined") {
     } else if (el.id === "scan-vehicle-choice") {
       const wrap = document.getElementById("scan-new-vehicle");
       if (wrap) wrap.hidden = el.value !== "new";
+    } else if (el.id === "combo-tractor") {
+      state.comboTractorId = el.value; renderApp();
+    } else if (el.id === "combo-trailer") {
+      state.comboTrailerId = el.value; renderApp();
+    } else if (el.id === "combo-permit44") {
+      state.comboPermit44 = el.checked; renderApp();
+    } else if (el.id === "combo-rule-tractor") {
+      state.comboRuleTractorId = el.value; renderApp();
+    } else if (el.dataset && el.dataset.menuVisible) {
+      if (isAdmin()) {
+        const cfg = menuConfig().map(r=>r.view===el.dataset.menuVisible?{...r,visible:el.checked}:r);
+        await saveMenuConfig(cfg);
+      }
+    } else if (el.dataset && el.dataset.comboRule) {
+      if (isAdmin()) await saveComboRule(el.dataset.comboRule, el.value);
     } else if (el.dataset && el.dataset.profileRole) {
       if (isAdmin()) await changeProfileRole(el.dataset.profileRole, el.value, el);
     } else if (el.dataset && el.dataset.profileHistory) {
@@ -6286,9 +6697,34 @@ if (typeof document !== "undefined") {
       if (isAdmin()) await saveNotificationSettings(form);
     } else if (form.id === "invite-form") {
       if (isAdmin()) await inviteUser(form);
+    } else if (form.id === "category-form") {
+      if (isAdmin()) await saveCategoryForm();
+    } else if (form.id === "combo-vehicle-form") {
+      if (isAdmin()) await saveComboVehicleForm();
     } else if (form.id === "delete-account-form") {
       if (isAdmin()) await deleteAccount(form);
     }
+  });
+
+  let dragMenuView = null;
+  document.addEventListener("dragstart", (event) => {
+    const row = event.target.closest && event.target.closest("[data-menu-row]");
+    dragMenuView = row ? row.dataset.menuRow : null;
+  });
+  document.addEventListener("dragover", (event) => {
+    if (dragMenuView && event.target.closest && event.target.closest("[data-menu-row]")) event.preventDefault();
+  });
+  document.addEventListener("drop", async (event) => {
+    const row = event.target.closest && event.target.closest("[data-menu-row]");
+    if (!dragMenuView || !row || !isAdmin()) return;
+    event.preventDefault();
+    const cfg = menuConfig();
+    const from = cfg.findIndex(r=>r.view===dragMenuView);
+    const to = cfg.findIndex(r=>r.view===row.dataset.menuRow);
+    dragMenuView = null;
+    if (from<0||to<0||from===to) return;
+    const [moved] = cfg.splice(from,1); cfg.splice(to,0,moved);
+    await saveMenuConfig(cfg);
   });
 
   init().catch((error) => renderFatal(friendlyError(error)));
