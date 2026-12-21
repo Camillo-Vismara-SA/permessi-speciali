@@ -3182,6 +3182,7 @@ function modalGuardMessage() {
 function closeModal() {
   const busy = modalBusyMessage();
   if (busy) { toast(busy, "error"); return; }
+  destroyBookViewer();
   modalGuard = null;
   modalDirty = false;
   $modalRoot.innerHTML = "";
@@ -5088,8 +5089,201 @@ async function saveBookForm() {
   }
 }
 
-// Apre il PDF del libro (URL firmata 60 secondi), alla pagina se indicata.
-async function openBookFile(bookId, page = null) {
+// Visualizzatore PDF integrato del libro tecnico: il #page=N sul link
+// firmato viene ignorato da molti telefoni, quindi la pagina esatta la
+// renderizza pdf.js dentro il portale. Il file resta nel bucket privato:
+// si scarica con URL firmata breve e non viene esposto altrove.
+let bookViewer = null; // { book, pdf, task, page, pageCount, zoom, query, renderSeq, signedUrl }
+
+function destroyBookViewer() {
+  if (!bookViewer) return;
+  const viewer = bookViewer;
+  bookViewer = null;
+  viewer.renderSeq += 1;
+  if (viewer.renderTask) viewer.renderTask.cancel();
+  if (viewer.task) viewer.task.destroy().catch(() => {});
+  else if (viewer.pdf) viewer.pdf.destroy().catch(() => {});
+}
+
+function clampBookPage(page, pageCount) {
+  const n = Math.round(Number(page));
+  if (!Number.isFinite(n)) return 1;
+  return Math.min(Math.max(1, n), Math.max(1, pageCount || 1));
+}
+
+async function openBookViewer(bookId, page = 1, query = "") {
+  const book = bookById(bookId);
+  if (!book || !book.file_path) { toast("Nessun file allegato a questo libro tecnico.", "error"); return; }
+  destroyBookViewer();
+  const startPage = clampBookPage(page, book.page_count || 1);
+  bookViewer = {
+    book, pdf: null, task: null, renderTask: null,
+    page: startPage, pageCount: book.page_count || 0,
+    zoom: 1, query: String(query || ""), renderSeq: 0, signedUrl: "",
+  };
+  openModal(`
+    <div class="pdf-viewer">
+      <div class="pdf-viewer-head">
+        <div class="pdf-viewer-title">📖 ${esc(book.title || book.file_name || "Libro tecnico")}</div>
+        <button class="btn btn-ghost btn-sm" type="button" data-action="close-modal">✕ Chiudi</button>
+      </div>
+      <div class="pdf-viewer-bar">
+        <button class="btn btn-ghost btn-sm" type="button" data-action="book-viewer-prev" aria-label="Pagina precedente">⬅️ Prec.</button>
+        <span class="pdf-viewer-pagebox">
+          <label for="pdf-viewer-page">Pagina</label>
+          <input class="input" id="pdf-viewer-page" type="number" inputmode="numeric" min="1"
+                 value="${startPage}" />
+          <span id="pdf-viewer-of">di ${book.page_count || "…"}</span>
+        </span>
+        <button class="btn btn-ghost btn-sm" type="button" data-action="book-viewer-next" aria-label="Pagina successiva">Succ. ➡️</button>
+        <span class="pdf-viewer-zoom">
+          <button class="btn btn-ghost btn-sm" type="button" data-action="book-viewer-zoom-out" aria-label="Riduci">➖</button>
+          <button class="btn btn-ghost btn-sm" type="button" data-action="book-viewer-zoom-fit">Adatta</button>
+          <button class="btn btn-ghost btn-sm" type="button" data-action="book-viewer-zoom-in" aria-label="Ingrandisci">➕</button>
+        </span>
+        <button class="btn btn-ghost btn-sm" type="button" data-action="book-viewer-newtab">Apri in una nuova scheda</button>
+      </div>
+      <div id="pdf-viewer-status">
+        <div class="ocr-progress-track"><div class="ocr-progress-bar" id="pdf-viewer-progress"></div></div>
+        <p class="hint" id="pdf-viewer-label">Apro il libro tecnico alla pagina ${startPage}…</p>
+      </div>
+      <div class="pdf-viewer-scroll" id="pdf-viewer-scroll">
+        <div class="pdf-viewer-pagewrap" id="pdf-viewer-pagewrap" hidden>
+          <canvas id="pdf-viewer-canvas"></canvas>
+          <div class="pdf-viewer-highlights" id="pdf-viewer-highlights"></div>
+        </div>
+      </div>
+    </div>`, "pdf-viewer-modal");
+  const pageInput = document.getElementById("pdf-viewer-page");
+  if (pageInput) {
+    pageInput.addEventListener("change", () => goToBookPage(pageInput.value));
+    pageInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") { event.preventDefault(); goToBookPage(pageInput.value); }
+    });
+  }
+  try {
+    await loadScriptOnce(OCR_PDFJS_URL);
+    if (!bookViewer || bookViewer.book.id !== book.id) return;
+    const pdfjs = window.pdfjsLib;
+    pdfjs.GlobalWorkerOptions.workerSrc = OCR_PDFJS_WORKER;
+    const { data, error } = await state.supabase.storage
+      .from(STORAGE_BUCKET).createSignedUrl(book.file_path, 600);
+    if (error || !data) throw error || new Error("URL firmata non disponibile");
+    if (!bookViewer || bookViewer.book.id !== book.id) return;
+    bookViewer.signedUrl = data.signedUrl;
+    // Caricamento a pezzi (range) se il server lo permette: per un libro
+    // da ~46 MB si scarica solo quanto serve per la pagina richiesta.
+    // Se il range non è supportato, pdf.js scarica in streaming e la
+    // barra mostra comunque l'avanzamento.
+    const task = pdfjs.getDocument({
+      url: data.signedUrl,
+      rangeChunkSize: 262144,
+      disableAutoFetch: true,
+      disableStream: false,
+    });
+    bookViewer.task = task;
+    task.onProgress = ({ loaded, total }) => {
+      if (!bookViewer || bookViewer.task !== task) return;
+      const bar = document.getElementById("pdf-viewer-progress");
+      const label = document.getElementById("pdf-viewer-label");
+      const denom = total || book.file_size || 0;
+      if (bar && denom) bar.style.width = `${Math.min(100, Math.round(loaded / denom * 100))}%`;
+      if (label) label.textContent = denom
+        ? `Scarico il libro tecnico: ${fmtFileSize(loaded)} di ${fmtFileSize(denom)}…`
+        : `Scarico il libro tecnico: ${fmtFileSize(loaded)}…`;
+    };
+    bookViewer.pdf = await task.promise;
+    if (!bookViewer || bookViewer.task !== task) return;
+    bookViewer.pageCount = bookViewer.pdf.numPages;
+    bookViewer.page = clampBookPage(bookViewer.page, bookViewer.pageCount);
+    await renderBookPage();
+  } catch (error) {
+    if (!bookViewer || bookViewer.book.id !== book.id) return;
+    const status = document.getElementById("pdf-viewer-status");
+    if (status) status.innerHTML = `<div class="form-error" role="alert">
+      Non riesco ad aprire il libro qui dentro: ${esc(friendlyError(error))}
+      Prova con «Apri in una nuova scheda» qui sopra.</div>`;
+  }
+}
+
+async function renderBookPage() {
+  const viewer = bookViewer;
+  if (!viewer || !viewer.pdf) return;
+  const seq = ++viewer.renderSeq;
+  if (viewer.renderTask) viewer.renderTask.cancel();
+  const wrap = document.getElementById("pdf-viewer-pagewrap");
+  const canvas = document.getElementById("pdf-viewer-canvas");
+  const highlights = document.getElementById("pdf-viewer-highlights");
+  const scroll = document.getElementById("pdf-viewer-scroll");
+  const status = document.getElementById("pdf-viewer-status");
+  if (!wrap || !canvas || !scroll) return;
+  const page = await viewer.pdf.getPage(viewer.page);
+  if (!bookViewer || bookViewer !== viewer || seq !== viewer.renderSeq) return;
+  const baseViewport = page.getViewport({ scale: 1 });
+  const available = Math.max(280, scroll.clientWidth - 16);
+  const fitScale = available / baseViewport.width;
+  const scale = fitScale * viewer.zoom;
+  const viewport = page.getViewport({ scale });
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.floor(viewport.width * dpr);
+  canvas.height = Math.floor(viewport.height * dpr);
+  canvas.style.width = `${Math.floor(viewport.width)}px`;
+  canvas.style.height = `${Math.floor(viewport.height)}px`;
+  wrap.style.width = `${Math.floor(viewport.width)}px`;
+  wrap.style.height = `${Math.floor(viewport.height)}px`;
+  wrap.hidden = false;
+  if (status) status.innerHTML = "";
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  viewer.renderTask = page.render({ canvasContext: ctx, viewport });
+  try {
+    await viewer.renderTask.promise;
+  } catch (error) {
+    if (error && error.name === "RenderingCancelledException") return;
+    throw error;
+  }
+  if (!bookViewer || bookViewer !== viewer || seq !== viewer.renderSeq) return;
+  const input = document.getElementById("pdf-viewer-page");
+  if (input) input.value = viewer.page;
+  const of = document.getElementById("pdf-viewer-of");
+  if (of) of.textContent = `di ${viewer.pageCount}`;
+  scroll.scrollTo({ top: 0, left: 0 });
+  // Evidenzia la parola cercata sulla pagina (se c'è testo vero).
+  if (highlights) {
+    highlights.innerHTML = "";
+    const terms = bookSearchTerms(viewer.query);
+    if (terms.length) {
+      try {
+        const content = await page.getTextContent();
+        if (!bookViewer || bookViewer !== viewer || seq !== viewer.renderSeq) return;
+        const pdfjs = window.pdfjsLib;
+        for (const item of content.items) {
+          if (!item.str || !item.transform) continue;
+          const norm = normalizeBookText(item.str);
+          if (!terms.some((t) => norm.includes(t))) continue;
+          const transform = pdfjs.Util.transform(viewport.transform, item.transform);
+          const fontHeight = Math.hypot(transform[2], transform[3]) || 12;
+          const rect = document.createElement("div");
+          rect.className = "pdf-viewer-highlight";
+          rect.style.left = `${transform[4]}px`;
+          rect.style.top = `${transform[5] - fontHeight}px`;
+          rect.style.width = `${Math.max(8, (item.width || 0) * scale)}px`;
+          rect.style.height = `${fontHeight * 1.15}px`;
+          highlights.appendChild(rect);
+        }
+      } catch (e) { /* evidenziazione facoltativa: la pagina è quella giusta */ }
+    }
+  }
+}
+
+function goToBookPage(page) {
+  if (!bookViewer || !bookViewer.pdf) return;
+  bookViewer.page = clampBookPage(page, bookViewer.pageCount);
+  renderBookPage().catch((error) => toast(friendlyError(error), "error"));
+}
+
+// Fallback: vecchio metodo, PDF in una nuova scheda del browser.
+async function openBookFileNewTab(bookId, page = null) {
   const book = bookById(bookId);
   if (!book || !book.file_path) { toast("Nessun file allegato a questo libro tecnico.", "error"); return; }
   const win = window.open("", "_blank");
@@ -5822,10 +6016,28 @@ if (typeof document !== "undefined") {
         if (canEdit()) openBookForm();
         break;
       case "open-book-file":
-        await openBookFile(el.dataset.id);
+        await openBookViewer(el.dataset.id, 1, "");
         break;
       case "open-book-page":
-        await openBookFile(el.dataset.id, el.dataset.page);
+        await openBookViewer(el.dataset.id, el.dataset.page, state.bookSearch);
+        break;
+      case "book-viewer-prev":
+        if (bookViewer) goToBookPage(bookViewer.page - 1);
+        break;
+      case "book-viewer-next":
+        if (bookViewer) goToBookPage(bookViewer.page + 1);
+        break;
+      case "book-viewer-zoom-in":
+        if (bookViewer) { bookViewer.zoom = Math.min(3, bookViewer.zoom * 1.25); goToBookPage(bookViewer.page); }
+        break;
+      case "book-viewer-zoom-out":
+        if (bookViewer) { bookViewer.zoom = Math.max(0.5, bookViewer.zoom / 1.25); goToBookPage(bookViewer.page); }
+        break;
+      case "book-viewer-zoom-fit":
+        if (bookViewer) { bookViewer.zoom = 1; goToBookPage(bookViewer.page); }
+        break;
+      case "book-viewer-newtab":
+        if (bookViewer) await openBookFileNewTab(bookViewer.book.id, bookViewer.page);
         break;
       case "rename-book":
         if (canEdit()) openRenameBook(el.dataset.id);
@@ -5856,6 +6068,11 @@ if (typeof document !== "undefined") {
   });
 
   document.addEventListener("keydown", async (event) => {
+    if (bookViewer && (event.key === "ArrowRight" || event.key === "ArrowLeft")
+        && !(event.target && /INPUT|TEXTAREA|SELECT/.test(event.target.tagName || ""))) {
+      goToBookPage(bookViewer.page + (event.key === "ArrowRight" ? 1 : -1));
+      return;
+    }
     if (event.key !== "Escape") return;
     if (exitConfirmOpen) {
       const stay = document.getElementById("exit-stay");
