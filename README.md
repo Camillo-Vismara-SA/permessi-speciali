@@ -1,12 +1,30 @@
-# Permessi speciali eccezionali — Camillo Vismara SA
+# Portale Vismara — Camillo Vismara SA
 
-Portale per tenere sotto controllo i **permessi speciali eccezionali**
-dei veicoli (autogru, autocarri, rimorchi, semirimorchi, sollevatori…):
-per ogni veicolo registri i permessi con deroghe (lunghezza, larghezza,
-peso…), data di scadenza e file del permesso (PDF o foto). Il portale
-mostra le scadenze in verde / arancione / rosso e manda **email di
-preavviso** (ad esempio 30, 14, 7 e 3 giorni prima) agli indirizzi che
-scegli tu.
+**Portale tecnico aziendale** di Camillo Vismara SA, strutturato come
+vuole l'azienda e accessibile solo su invito da computer, tablet e
+telefono. Dopo l'accesso si arriva alla **Home**, con card grandi per
+ogni sezione visibile al proprio ruolo:
+
+- **📋 Scadenze permessi** — permessi speciali eccezionali dei veicoli
+  (autogru, autocarri, rimorchi, semirimorchi, sollevatori…) con
+  deroghe, data di scadenza e file; scadenze in verde / arancione /
+  rosso ed **email di preavviso** (ad esempio 30, 14, 7 e 3 giorni
+  prima) agli indirizzi scelti dall'amministratore.
+- **🚛 Veicoli** — registro mezzi con schede tecniche, permessi e file.
+- **🧮 Combinazioni carichi utili** — trattore + semirimorchio: carico
+  utile, limiti 36/40/44 ton e combinazioni vietate.
+- **📖 Libro tecnico** — documenti PDF con ricerca parole chiave.
+- **🕘 Cronologia** — chi ha creato, modificato o eliminato cosa
+  (amministratore sempre; altri solo col flag acceso dall'admin).
+- **⚙️ Impostazioni** (solo amministratore) e **👤 Profilo**.
+
+Menu semplice in stile app: su tablet/computer barra laterale con
+tutte le sezioni; sul telefono barra in basso con **Home, Scadenze,
+Veicoli, Combinazioni** e **Altro** (elenco completo). In
+**Impostazioni → 🎨 Personalizza** l'amministratore sposta e
+mostra/nasconde le sezioni: l'ordine vale sia per il menu sia per le
+card della Home. L'indirizzo del sito resta quello di sempre
+(`permessi-speciali`), cambia solo nome e schermata iniziale.
 
 Accesso **solo su invito**, con tre ruoli:
 
@@ -20,11 +38,10 @@ Accesso **solo su invito**, con tre ruoli:
 ## Tasto Indietro (telefono e browser)
 
 Il tasto **Indietro** di Android/browser indietreggia di un passaggio
-dentro il portale (scheda veicolo → elenco → panoramica, impostazioni
-→ panoramica…) invece di uscire dal sito; anche **Avanti** funziona.
+dentro il portale (scheda veicolo → elenco veicoli → Home, sezione → Home…) invece di uscire dal sito; anche **Avanti** funziona.
 Con una finestra aperta (modifica, caricamento, lettura automatica),
 Indietro chiude prima la finestra, chiedendo «Chiudere senza
-salvare?» se ci sono dati non salvati. Alla schermata iniziale, dove
+salvare?» se ci sono dati non salvati. Alla Home, dove
 non si può più indietreggiare, Indietro chiede **«Vuoi uscire dal
 sito?»** con scelta **Resta / Esci**. Filtri e ricerca non creano
 passaggi. L'indirizzo mostra la schermata (es. `#/veicoli`), così la

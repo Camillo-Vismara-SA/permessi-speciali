@@ -1,7 +1,8 @@
 "use strict";
 
 /* ============================================================================
-   Permessi speciali eccezionali — Camillo Vismara SA
+   Portale Vismara — portale tecnico aziendale di Camillo Vismara SA
+   (permessi speciali, veicoli, combinazioni carichi, libro tecnico…)
    Frontend statico (GitHub Pages) + Supabase (Auth, database, Storage).
    La sicurezza vera è nel database (RLS): qui la UI nasconde solo ciò che
    il ruolo "viewer" (solo visualizzazione) non può fare comunque.
@@ -11,8 +12,9 @@
    ============================================================================ */
 
 const COMPANY_NAME = "Camillo Vismara SA";
-const APP_SUBTITLE = "Permessi speciali eccezionali";
-const COPYRIGHT_TEXT = `© ${new Date().getFullYear()} Camillo Vismara SA — Sacha Vismara · Tutti i diritti riservati`;
+const APP_NAME = "Portale Vismara";
+const APP_SUBTITLE = "Portale tecnico aziendale";
+const COPYRIGHT_TEXT = `© ${new Date().getFullYear()} Portale Vismara · Camillo Vismara SA — Sacha Vismara · Tutti i diritti riservati`;
 function copyrightFooter() {
   return `<footer class="app-footer">${COPYRIGHT_TEXT}</footer>`;
 }
@@ -99,7 +101,7 @@ if (typeof module !== "undefined" && module.exports) {
     activityDetailLines, activityMatches,
     routeHashFor, parseRouteHash, isPortalHistoryEntry, sameHistoryScreen,
     BOOK_MAX_BYTES, bookFileTooBig, normalizeBookText, bookSearchTerms,
-    bookSnippetHTML, isBooksTableMissing, comboResult, seedComboRule, normalizeMenuConfig };
+    bookSnippetHTML, isBooksTableMissing, comboResult, seedComboRule };
 }
 /* ============================================================================
    Lettura automatica GRATUITA dei permessi (OCR nel browser).
@@ -660,12 +662,23 @@ function categoryBySlug(slug){ return vehicleCategories().find(c=>c.slug===slug)
 
 /* Menu personalizzabile: ordine/visibilita salvati in DB dall'admin. */
 const MENU_SECTIONS=[
-  {view:"panoramica",label:"Panoramica",icon:"📋",simpleLabel:"🏠 Inizio"},
-  {view:"veicoli",label:"Veicoli",icon:"🚛"},
-  {view:"combinazioni",label:"Combinazioni carichi utili",icon:"🧮"},
-  {view:"libro-tecnico",label:"Libro tecnico",icon:"📖"},
-  {view:"cronologia",label:"Cronologia",icon:"🕘"},
+  {view:"panoramica",label:"Scadenze permessi",shortLabel:"Scadenze",icon:"📋",
+   description:"Permessi speciali in scadenza, scaduti e validi, dal più urgente."},
+  {view:"veicoli",label:"Veicoli",shortLabel:"Veicoli",icon:"🚛",
+   description:"Registro mezzi, schede tecniche, permessi e file di ogni veicolo."},
+  {view:"combinazioni",label:"Combinazioni carichi utili",shortLabel:"Combinazioni",icon:"🧮",
+   description:"Trattore + semirimorchio: carico utile, limiti e combinazioni vietate."},
+  {view:"libro-tecnico",label:"Libro tecnico",shortLabel:"Libro tecnico",icon:"📖",
+   description:"Documenti tecnici PDF con ricerca parole chiave per pagina."},
+  {view:"cronologia",label:"Cronologia",shortLabel:"Cronologia",icon:"🕘",
+   description:"Chi ha creato, modificato o eliminato cosa nel portale."},
 ];
+const HOME_SECTION={view:"home",label:"Home",shortLabel:"Home",icon:"🏠",
+  description:"La schermata iniziale del Portale Vismara."};
+const SETTINGS_SECTION={view:"impostazioni",label:"Impostazioni",shortLabel:"Impostazioni",icon:"⚙️",
+  description:"Notifiche, persone con accesso e personalizzazione del portale."};
+const PROFILE_SECTION={view:"profilo",label:"Profilo",shortLabel:"Profilo",icon:"👤",
+  description:"I tuoi dati, la vista semplice e la password."};
 const DEFAULT_MENU_CONFIG=MENU_SECTIONS.map(m=>({view:m.view,visible:true}));
 function normalizeMenuConfig(cfg){
   const out=[]; const seen=new Set();
@@ -675,6 +688,30 @@ function normalizeMenuConfig(cfg){
 }
 function menuConfig(){ return normalizeMenuConfig(typeof state!=="undefined"?state.menuConfig:null); }
 function menuSectionVisible(view){ const r=menuConfig().find(x=>x.view===view); return !r||r.visible; }
+/* Sezioni visibili a questo utente, nell'ordine scelto in Personalizza.
+   Home, Impostazioni (solo admin) e Profilo non sono personalizzabili:
+   restano sempre raggiungibili, cosi nessuno resta fuori. */
+function visibleMenuSections(){
+  return menuConfig().filter(r=>r.visible).map(r=>MENU_SECTIONS.find(m=>m.view===r.view))
+    .filter(m=>m && (m.view!=="cronologia" || canViewHistory()));
+}
+function portalSections(){
+  const out=[HOME_SECTION,...visibleMenuSections()];
+  if(isAdmin()) out.push(SETTINGS_SECTION);
+  out.push(PROFILE_SECTION);
+  return out;
+}
+/* Barra in basso (telefono): Home, Scadenze, Veicoli, Combinazioni
+   se visibili; gli spazi liberi si riempiono con le altre sezioni
+   visibili, e l'ultima voce e sempre «Altro» (elenco completo). */
+function bottomNavSections(){
+  const preferred=["home","panoramica","veicoli","combinazioni"];
+  const all=portalSections();
+  const picked=[];
+  preferred.forEach(v=>{ const m=all.find(x=>x.view===v); if(m) picked.push(m); });
+  all.forEach(m=>{ if(picked.length<4 && !picked.includes(m)) picked.push(m); });
+  return picked.slice(0,4);
+}
 
 /* Combinazioni carichi utili: replica sezione CARICO VismarAPP.
    Seed incorporato; admin puo modificarlo in Personalizza (DB). */
@@ -739,7 +776,7 @@ function comboResult(tractor,trailer,permit44Checked){
   return {forbidden:false,tara,baseLimit,limitTons,useful:limitTons*1000-tara,permit44Eligible:eligible};
 }
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { ...module.exports, COMBO_TRACTORS, COMBO_TRAILERS, SEED_COMBO_RULES, DEFAULT_CATEGORIES };
+  module.exports = { ...module.exports, COMBO_TRACTORS, COMBO_TRAILERS, SEED_COMBO_RULES, DEFAULT_CATEGORIES, APP_NAME, MENU_SECTIONS, normalizeMenuConfig };
 }
 function isCustomizeTableMissing(error){
   const text=`${error&&error.code?error.code:""} ${error&&error.message?error.message:""}`;
@@ -962,7 +999,7 @@ const state = {
     orange_threshold_days: DEFAULT_ORANGE_THRESHOLD,
     expired_reminders_enabled: true,
   },
-  view: "panoramica",       // panoramica | veicoli | veicolo | combinazioni | libro-tecnico | cronologia | impostazioni | profilo
+  view: "home",             // home | panoramica | veicoli | veicolo | combinazioni | libro-tecnico | cronologia | impostazioni | profilo
   activity: {               // cronologia eventi (solo admin, caricata su richiesta)
     items: [], loaded: false, loading: false, missing: false, error: "",
     hasMore: false, search: "", actionFilter: "tutti", entityFilter: "tutti",
@@ -1107,16 +1144,17 @@ function simpleViewToggleHTML(extraClass = "") {
    («Chiudere senza salvare?»); se l'utente resta, la cronologia è
    già a posto. Filtri e ricerca non creano voci. */
 
-const HISTORY_VIEWS = ["panoramica", "veicoli", "veicolo", "combinazioni", "libro-tecnico", "cronologia", "impostazioni", "profilo"];
+const HISTORY_VIEWS = ["home", "panoramica", "veicoli", "veicolo", "combinazioni", "libro-tecnico", "cronologia", "impostazioni", "profilo"];
 
 function routeHashFor(view, vehicleId) {
   if (view === "veicolo" && vehicleId) return `#/veicolo/${encodeURIComponent(vehicleId)}`;
-  return `#/${HISTORY_VIEWS.includes(view) ? view : "panoramica"}`;
+  return `#/${HISTORY_VIEWS.includes(view) ? view : "home"}`;
 }
 
 // Solo i nostri hash (#/...): l'hash di invito/reset Supabase
 // (#access_token=...&type=invite) non viene mai interpretato come rotta.
 function parseRouteHash(hash) {
+  if (hash === "#/" || hash === "#/home") return { view: "home", vehicleId: null };
   const match = /^#\/(panoramica|veicoli|combinazioni|libro-tecnico|cronologia|impostazioni|profilo)$/.exec(hash || "");
   if (match) return { view: match[1], vehicleId: null };
   const vehicle = /^#\/veicolo\/([^/]+)$/.exec(hash || "");
@@ -1172,11 +1210,11 @@ function replaceHistoryEntry(entry) {
 // ricadono su una schermata valida, anche arrivando da Indietro/Avanti
 // o da un link diretto.
 function validatedView(view, vehicleId, trustVehicle = false) {
-  if (!HISTORY_VIEWS.includes(view)) return { view: "panoramica", vehicleId: null };
-  if (view === "impostazioni" && !isAdmin()) return { view: "panoramica", vehicleId: null };
-  if (view === "cronologia" && !canViewHistory()) return { view: "panoramica", vehicleId: null };
-  if (MENU_SECTIONS.some(m=>m.view===view) && !menuSectionVisible(view) && view!=="panoramica")
-    return { view: "panoramica", vehicleId: null };
+  if (!HISTORY_VIEWS.includes(view)) return { view: "home", vehicleId: null };
+  if (view === "impostazioni" && !isAdmin()) return { view: "home", vehicleId: null };
+  if (view === "cronologia" && !canViewHistory()) return { view: "home", vehicleId: null };
+  if (MENU_SECTIONS.some(m=>m.view===view) && !menuSectionVisible(view))
+    return { view: "home", vehicleId: null };
   if (view === "veicolo") {
     if (!vehicleId) return { view: "veicoli", vehicleId: null };
     if (!trustVehicle && state.vehicles.length && !vehicleById(vehicleId)) {
@@ -1246,6 +1284,12 @@ function initHistoryNavigation() {
   historySeq += 1;
   window.history.replaceState(
     { ps: 1, kind: "exit", seq: historySeq }, "", historyBaseUrl());
+  // La Home e la radice: anche arrivando da un link diretto a una
+  // sezione, Indietro torna prima alla Home e solo da li chiede
+  // conferma di uscita.
+  if (target.view !== "home") {
+    pushHistoryEntry(makeViewEntry("home", null, isSimpleView()));
+  }
   pushHistoryEntry(makeViewEntry(target.view, target.vehicleId, isSimpleView()));
   historyReady = true;
 }
@@ -1986,7 +2030,7 @@ function renderSetup() {
     <div class="company-logo-wrap"><img class="company-logo company-logo-sm" src="${LOGO_DATA_URI}" alt="Logo ${COMPANY_NAME}" /></div>
     <h1 style="text-align:center">Portale da collegare</h1>
     <p class="subtitle" style="text-align:center">
-      Il portale <strong>${APP_SUBTITLE}</strong> è pronto, ma mancano i dati
+      Il <strong>${APP_NAME}</strong> (${APP_SUBTITLE}) è pronto, ma mancano i dati
       di collegamento a Supabase (login e database condiviso).
     </p>
     <ol class="setup-steps">
@@ -2007,15 +2051,15 @@ function renderSetup() {
 
 function authHeaderHTML() {
   return `<div class="company-logo-wrap"><img class="company-logo" src="${LOGO_DATA_URI}" alt="Logo ${COMPANY_NAME}" /></div>
-    <h1>${COMPANY_NAME}</h1>
-    <p class="brand-subtitle">${APP_SUBTITLE}</p>`;
+    <h1>${APP_NAME}</h1>
+    <p class="brand-subtitle">${COMPANY_NAME} · ${APP_SUBTITLE}</p>`;
 }
 
 function renderLogin(errorMsg = "", okMsg = "") {
   if (state.authMode === "forgot") { renderForgotPassword(errorMsg, okMsg); return; }
   $app.innerHTML = `<div class="auth-wrap"><div class="auth-card">
     ${authHeaderHTML()}
-    <p class="subtitle">Accedi per vedere veicoli, permessi e scadenze.</p>
+    <p class="subtitle">Accedi al portale aziendale: scadenze, veicoli, combinazioni e libro tecnico.</p>
     ${errorMsg ? `<div class="form-error" role="alert">${esc(errorMsg)}</div>` : ""}
     ${okMsg ? `<div class="form-ok">${esc(okMsg)}</div>` : ""}
     <form id="login-form">
@@ -2063,7 +2107,7 @@ function renderSetPassword(errorMsg = "") {
     <div class="logo-badge" aria-hidden="true">🔐</div>
     <h1>Imposta la tua password</h1>
     <p class="subtitle">Scegli la password con cui accederai al portale
-    ${APP_SUBTITLE} di ${COMPANY_NAME}.</p>
+    ${APP_NAME} di ${COMPANY_NAME}.</p>
     ${errorMsg ? `<div class="form-error" role="alert">${esc(errorMsg)}</div>` : ""}
     <form id="set-password-form">
       <div class="field">
@@ -2108,6 +2152,18 @@ function expiredCount() {
   return activePermits().filter((p) => statusOfPermit(p) === "scaduto").length;
 }
 
+function navItemHTML(section, activeTab, cls) {
+  const active = activeTab === section.view;
+  const badge = section.view === "panoramica" && expiredCount()
+    ? `<span class="count">${expiredCount()}</span>` : "";
+  return `<button type="button" class="${cls} ${active ? "active" : ""}"
+            data-action="goto" data-view="${section.view}"
+            ${active ? 'aria-current="page"' : ""}>
+            <span class="nav-icon" aria-hidden="true">${section.icon}</span>
+            <span class="nav-label">${esc(cls === "bottom-nav-item" ? (section.shortLabel || section.label) : section.label)}</span>${badge}
+          </button>`;
+}
+
 function renderApp() {
   const preserved = {};
   if (pageFormDirty && typeof document !== "undefined") {
@@ -2122,25 +2178,22 @@ function renderApp() {
   }
   const me = state.profile;
   const simple = isSimpleView();
-  const tabs = menuConfig().filter(r=>r.visible).map(r=>{
-    const m = MENU_SECTIONS.find(x=>x.view===r.view);
-    if (r.view==="cronologia" && !canViewHistory()) return null;
-    return [r.view, simple && m.simpleLabel ? m.simpleLabel : `${m.icon} ${m.label}`];
-  }).filter(Boolean);
-  if (isAdmin()) tabs.push(["impostazioni", "⚙️ Impostazioni"]);
-  tabs.push(["profilo", "👤 Profilo"]);
+  const sections = portalSections();
   const activeTab = state.view === "veicolo" ? "veicoli" : state.view;
+  const bottom = bottomNavSections();
+  const moreActive = !bottom.some((m) => m.view === activeTab);
 
   $app.innerHTML = `
     <header class="topbar">
       <div class="topbar-inner">
-        <div class="brand">
+        <button type="button" class="brand brand-home" data-action="goto" data-view="home"
+                aria-label="Vai alla Home del Portale Vismara">
           <span class="brand-logo-wrap"><img class="brand-logo" src="${LOGO_SYMBOL_DATA_URI}" alt="" aria-hidden="true" /></span>
           <span class="brand-text">
-            <span class="brand-name">${COMPANY_NAME}</span>
-            <span class="brand-sub">${APP_SUBTITLE}</span>
+            <span class="brand-name">${APP_NAME}</span>
+            <span class="brand-sub">${COMPANY_NAME} · ${APP_SUBTITLE}</span>
           </span>
-        </div>
+        </button>
         <div class="spacer"></div>
         ${simpleViewToggleHTML()}
         <div class="user-chip">
@@ -2150,15 +2203,22 @@ function renderApp() {
           <button class="btn btn-ghost btn-sm" data-action="logout">Esci</button>
         </div>
       </div>
-      <nav class="tabs" aria-label="Sezioni del portale">
-        ${tabs.map(([view, label]) => `
-          <button class="tab ${activeTab === view ? "active" : ""}" data-action="goto" data-view="${view}"
-                  ${activeTab === view ? 'aria-current="page"' : ""}>
-            ${label}${view === "panoramica" && expiredCount() ? `<span class="count">${expiredCount()}</span>` : ""}
-          </button>`).join("")}
-      </nav>
     </header>
-    <main class="page ${simple ? "simple-page" : ""}">${renderView()}</main>
+    <div class="app-shell">
+      <nav class="side-nav" aria-label="Sezioni del Portale Vismara">
+        <p class="side-nav-title">Menu</p>
+        ${sections.map((m) => navItemHTML(m, activeTab, "side-nav-item")).join("")}
+      </nav>
+      <main class="page ${simple ? "simple-page" : ""}">${renderView()}</main>
+    </div>
+    <nav class="bottom-nav" aria-label="Menu principale">
+      ${bottom.map((m) => navItemHTML(m, activeTab, "bottom-nav-item")).join("")}
+      <button type="button" class="bottom-nav-item ${moreActive ? "active" : ""}"
+              data-action="more-menu" aria-haspopup="dialog">
+        <span class="nav-icon" aria-hidden="true">☰</span>
+        <span class="nav-label">Altro</span>
+      </button>
+    </nav>
     ${copyrightFooter()}`;
   hydratePhotos($app);
   for (const [id, value] of Object.entries(preserved)) {
@@ -2169,16 +2229,94 @@ function renderApp() {
   }
 }
 
+/* Menu «Altro» del telefono: elenco completo delle sezioni visibili
+   a questo utente (ruolo + Personalizza), grandi e toccabili. */
+function openMoreMenu() {
+  const activeTab = state.view === "veicolo" ? "veicoli" : state.view;
+  openModal(`
+    <h3>☰ Tutte le sezioni</h3>
+    <p class="modal-sub">${APP_NAME} · ${COMPANY_NAME}</p>
+    <div class="more-menu-list">
+      ${portalSections().map((m) => `
+        <button type="button" class="more-menu-item ${activeTab === m.view ? "active" : ""}"
+                data-action="more-goto" data-view="${m.view}">
+          <span class="more-menu-icon" aria-hidden="true">${m.icon}</span>
+          <span class="more-menu-text"><strong>${esc(m.label)}</strong>
+          <span>${esc(m.description || "")}</span></span>
+          <span class="more-menu-arrow" aria-hidden="true">›</span>
+        </button>`).join("")}
+    </div>
+    <div class="btn-row">
+      <button class="btn btn-ghost" type="button" data-action="close-modal">Chiudi</button>
+    </div>`);
+}
+
+/* ------------------------- Home Portale Vismara ------------------------- */
+
+function permitCounts() {
+  const counts = { scaduto: 0, "in-scadenza": 0, valido: 0 };
+  for (const permit of activePermits()) counts[statusOfPermit(permit)] += 1;
+  return counts;
+}
+
+function homeCardExtraHTML(view) {
+  if (view === "panoramica") {
+    const c = permitCounts();
+    return `<span class="home-card-counters">
+      <span class="home-counter red"><strong>${c.scaduto}</strong> ${c.scaduto === 1 ? "scaduto" : "scaduti"}</span>
+      <span class="home-counter orange"><strong>${c["in-scadenza"]}</strong> in scadenza</span>
+      <span class="home-counter green"><strong>${c.valido}</strong> ${c.valido === 1 ? "valido" : "validi"}</span>
+    </span>`;
+  }
+  if (view === "veicoli") {
+    const n = state.vehicles.filter((v) => !v.is_archived).length;
+    return `<span class="home-card-meta">${n} ${n === 1 ? "veicolo registrato" : "veicoli registrati"}</span>`;
+  }
+  if (view === "libro-tecnico" && state.books.length) {
+    return `<span class="home-card-meta">${state.books.length} ${state.books.length === 1 ? "documento caricato" : "documenti caricati"}</span>`;
+  }
+  return "";
+}
+
+function viewHome() {
+  const me = state.profile;
+  const firstName = String(me.full_name || me.email || "").trim().split(/\s+/)[0];
+  const today = new Intl.DateTimeFormat("it-CH", {
+    timeZone: "Europe/Zurich", weekday: "long", day: "numeric",
+    month: "long", year: "numeric",
+  }).format(new Date());
+  const cards = portalSections().filter((m) => m.view !== "home");
+  return `
+    <section class="home-hero">
+      <p class="home-hello">Ciao ${esc(firstName)} 👋</p>
+      <h2>${APP_NAME}</h2>
+      <p class="home-date">${esc(today.charAt(0).toUpperCase() + today.slice(1))}</p>
+      <p class="home-hero-sub">Scegli cosa vuoi aprire.
+        <span class="role-badge ${roleBadgeClass(me.role)}">${esc(roleLabel(me.role))}</span></p>
+    </section>
+    <div class="home-grid" role="navigation" aria-label="Sezioni del Portale Vismara">
+      ${cards.map((m) => `
+        <button type="button" class="home-card" data-action="goto" data-view="${m.view}">
+          <span class="home-card-icon" aria-hidden="true">${m.icon}</span>
+          <span class="home-card-title">${esc(m.label)}</span>
+          <span class="home-card-desc">${esc(m.description || "")}</span>
+          ${homeCardExtraHTML(m.view)}
+        </button>`).join("")}
+    </div>`;
+}
+
 function renderView() {
   switch (state.view) {
+    case "home": return viewHome();
+    case "panoramica": return isSimpleView() ? viewSimpleHome() : viewPanoramica();
     case "veicoli": return isSimpleView() ? viewSimpleVehicles() : viewVehicles();
     case "veicolo": return viewVehicleDetail();
     case "combinazioni": return viewCombinations();
     case "libro-tecnico": return viewTechnicalBooks();
-    case "cronologia": return canViewHistory() ? viewActivityLog() : viewPanoramica();
-    case "impostazioni": return isAdmin() ? viewSettings() : viewPanoramica();
+    case "cronologia": return canViewHistory() ? viewActivityLog() : viewHome();
+    case "impostazioni": return isAdmin() ? viewSettings() : viewHome();
     case "profilo": return viewProfile();
-    default: return isSimpleView() ? viewSimpleHome() : viewPanoramica();
+    default: return viewHome();
   }
 }
 
@@ -2212,10 +2350,9 @@ function vehicleChipsHTML(vehicle) {
 
 function simpleQuickActionsHTML() {
   return `<div class="simple-actions">
-    ${menuConfig().filter(r=>r.visible && ["combinazioni","libro-tecnico"].includes(r.view)).map(r=>{
-      const m=MENU_SECTIONS.find(x=>x.view===r.view);
-      return `<button class="btn btn-ghost simple-action" data-action="goto" data-view="${r.view}">${m.icon} ${m.label}</button>`;
-    }).join("")}
+    ${visibleMenuSections().filter(m=>["combinazioni","libro-tecnico"].includes(m.view)).map(m=>
+      `<button class="btn btn-ghost simple-action" data-action="goto" data-view="${m.view}">${m.icon} ${m.label}</button>`
+    ).join("")}
     ${canEdit() ? `
       <button class="btn btn-green simple-action" data-action="scan-permit">📄 Carica permesso e leggi dati</button>
       <button class="btn btn-green simple-action" data-action="scan-bulk">📚 Carica tanti permessi insieme</button>
@@ -3218,8 +3355,8 @@ function viewPersonalizeCards(){
   return settingsSectionHTML("personalizza", "🎨 Personalizza", `
     <p class="card-sub">Qui muovi tu le cose dove vuoi, senza toccare il codice. Le modifiche valgono per tutti gli utenti.</p>
     ${personalizeNoticeHTML()}
-    <h4>Ordine e visibilità delle sezioni del menu</h4>
-    <p class="card-sub">Trascina le righe oppure usa ⬆️ ⬇️. L'interruttore mostra/nasconde la sezione. Impostazioni e Profilo restano sempre visibili, così non resti mai fuori.</p>
+    <h4>Ordine e visibilità delle sezioni (menu e card della Home)</h4>
+    <p class="card-sub">Trascina le righe oppure usa ⬆️ ⬇️. L'interruttore mostra/nasconde la sezione nel menu e nelle card della Home. Home, Impostazioni e Profilo restano sempre visibili, così non resti mai fuori.</p>
     ${menuRows}
   `) + settingsSectionHTML("categorie", "🚛 Categorie veicoli", `
     <p class="card-sub">Aggiungi, rinomina o elimina le categorie: si aggiornano in modulo veicolo, filtri e ricerca.</p>
@@ -6267,8 +6404,8 @@ if (typeof document !== "undefined") {
 
     // Cambiare sezione/uscire con un modulo in pagina compilato e non
     // salvato (impostazioni, invito, password): prima conferma.
-    if (pageFormDirty && ["goto", "open-vehicle", "logout", "reload", "toggle-simple"].includes(action)) {
-      const sameView = action === "goto" && el.dataset.view === state.view;
+    if (pageFormDirty && ["goto", "more-goto", "open-vehicle", "logout", "reload", "toggle-simple"].includes(action)) {
+      const sameView = (action === "goto" || action === "more-goto") && el.dataset.view === state.view;
       if (!sameView) {
         const discard = await askDiscardConfirm(
           `Hai modificato ${pageFormDirty} e non hai salvato: cambiando sezione le modifiche andranno perse.`);
@@ -6282,6 +6419,13 @@ if (typeof document !== "undefined") {
         window.location.reload();
         break;
       case "goto":
+        navigateTo(el.dataset.view);
+        break;
+      case "more-menu":
+        openMoreMenu();
+        break;
+      case "more-goto":
+        closeModal();
         navigateTo(el.dataset.view);
         break;
       case "settings-toggle":
