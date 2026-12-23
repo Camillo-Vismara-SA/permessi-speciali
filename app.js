@@ -1282,6 +1282,7 @@ let historyCurrentEntry = null;
 let historySeq = 0;
 let exitConfirmOpen = false;
 let exitingSite = false;
+let historyGuardArmed = false;
 
 function historyBaseUrl() {
   return window.location.pathname + window.location.search;
@@ -1363,6 +1364,11 @@ function initHistoryNavigation() {
       replaceHistoryEntry(applied);
     }
     historyReady = true;
+    // Ricarica sulla Home: sotto la voce adottata potrebbe non esserci
+    // (più) la sentinella (scheda ripristinata, cronologia ripulita).
+    // Una voce Home «guardia» sopra garantisce che Indietro arrivi su
+    // una Home duplicata e chieda conferma, invece di uscire.
+    if (applied.view === "home") restoreCurrentHistoryEntry();
     return;
   }
   if (isPortalHistoryEntry(current) && current.kind === "exit") {
@@ -1374,6 +1380,7 @@ function initHistoryNavigation() {
     state.selectedVehicleId = target.vehicleId;
     pushHistoryEntry(makeViewEntry(target.view, target.vehicleId, isSimpleView()));
     historyReady = true;
+    if (target.view === "home") restoreCurrentHistoryEntry();
     return;
   }
   const fromHash = parseRouteHash(window.location.hash || "");
@@ -1393,6 +1400,24 @@ function initHistoryNavigation() {
   }
   pushHistoryEntry(makeViewEntry(target.view, target.vehicleId, isSimpleView()));
   historyReady = true;
+  // Doppia protezione alla radice: sopra la Home iniziale una voce
+  // Home «guardia». Indietro dalla Home arriva sulla Home sotto e
+  // chiede conferma; la sentinella resta come seconda rete.
+  if (target.view === "home") restoreCurrentHistoryEntry();
+}
+
+// Primo tocco/click nel portale: se siamo alla Home, spingi una voce
+// guardia creata da un gesto vero dell'utente. Alcuni browser Android
+// saltano con Indietro le voci create senza interazione (sentinella e
+// Home create al caricamento/login): la guardia da gesto non viene
+// saltata e garantisce la conferma di uscita.
+function armHistoryGuardOnGesture() {
+  if (historyGuardArmed || !historyReady || exitConfirmOpen || exitingSite) return;
+  if (!state.session || !state.profile || !state.profile.is_active) return;
+  if (state.view !== "home" || !historyCurrentEntry
+      || historyCurrentEntry.view !== "home") return;
+  historyGuardArmed = true;
+  restoreCurrentHistoryEntry();
 }
 
 // Cambio schermata principale: una voce in cronologia, mai doppioni
@@ -1442,6 +1467,7 @@ function resetHistoryForLogout() {
   historyReady = false;
   exitConfirmOpen = false;
   exitingSite = false;
+  historyGuardArmed = false;
   const overlay = typeof document !== "undefined"
     ? document.getElementById("exit-overlay") : null;
   if (overlay) overlay.remove();
@@ -1495,51 +1521,57 @@ function askExitConfirm() {
 function exitSite() {
   exitingSite = true;
   pageFormDirty = "";
-  window.history.go(-2);
-  setTimeout(() => {
+  // Indietro a ripetizione: handlePopState continua a tornare indietro
+  // finché atterra su voci del portale (guardie Home, sentinella),
+  // poi il browser lascia il sito. Se non c'è nessuna pagina prima
+  // nella scheda, alla fine pagina vuota invece di restare intrappolati.
+  let attempts = 0;
+  const step = () => {
     if (!exitingSite) return;
+    attempts += 1;
+    if (attempts > 12) { window.location.replace("about:blank"); return; }
     window.history.back();
-    setTimeout(() => {
-      if (!exitingSite) return;
-      window.history.back();
-      setTimeout(() => {
-        if (exitingSite) window.location.replace("about:blank");
-      }, 350);
-    }, 350);
-  }, 350);
+    setTimeout(step, 300);
+  };
+  step();
 }
 
 async function handlePopState(event) {
   const entry = event.state;
   if (exitingSite) {
-    // Uscita confermata in corso: se siamo atterrati sulla sentinella,
-    // si continua indietro senza chiedere di nuovo.
-    if (isPortalHistoryEntry(entry) && entry.kind === "exit") window.history.back();
+    // Uscita confermata in corso: finché si atterra su voci del
+    // portale (guardie Home, sentinella, sezioni) si continua
+    // indietro senza chiedere di nuovo; su voce estranea si è fuori.
+    if (isPortalHistoryEntry(entry)) window.history.back();
+    else exitingSite = false;
+    return;
+  }
+  // Indietro con la conferma di uscita aperta: si resta nella
+  // conferma e la voce corrente viene sempre ripristinata sopra,
+  // qualunque voce ci sia sotto (Home duplicata o sentinella):
+  // premere Indietro a ripetizione non deve mai far uscire.
+  if (exitConfirmOpen) {
+    restoreCurrentHistoryEntry();
+    return;
+  }
+  // Sessione presente ma profilo ancora in caricamento (o navigazione
+  // non ancora inizializzata): mai uscire in silenzio. Si ripristina
+  // una voce guardia; il prossimo Indietro chiederà conferma.
+  if (state.session && !state.needsPasswordSetup
+      && (!historyReady || !state.profile || !state.profile.is_active)) {
+    if (!isPortalHistoryEntry(entry) || entry.kind !== "view") {
+      if (historyCurrentEntry) restoreCurrentHistoryEntry();
+      else pushHistoryEntry(makeViewEntry("home", null, isSimpleView()));
+    }
     return;
   }
   // Fuori dal portale (login, impostazione password da link invito):
-  // nessuna conferma di uscita e nessuna schermata da ripristinare.
+  // nessuna conferma di uscita, Indietro si comporta normalmente.
   if (!state.session || !state.profile || !state.profile.is_active
       || state.needsPasswordSetup) {
-    if (isPortalHistoryEntry(entry) && entry.kind === "exit") {
-      window.history.back();
-    } else if (isPortalHistoryEntry(entry) && entry.kind === "view") {
-      historySeq += 1;
-      window.history.replaceState(
-        { ps: 1, kind: "login", seq: historySeq }, "", historyBaseUrl());
-    }
     return;
   }
   if (!historyReady) return;
-
-  // Indietro con la conferma di uscita aperta: si resta nella
-  // conferma, ripristinando la schermata iniziale sopra la sentinella.
-  if (exitConfirmOpen) {
-    if (!isPortalHistoryEntry(entry) || entry.kind === "exit") {
-      restoreCurrentHistoryEntry();
-    }
-    return;
-  }
   // Indietro con «Chiudere senza salvare?» aperta: vale come «resta».
   if (confirmOverlayResolve) {
     restoreCurrentHistoryEntry();
@@ -1560,23 +1592,30 @@ async function handlePopState(event) {
     await requestCloseModal();
     return;
   }
-  // Sentinella (o voce estranea sotto la prima schermata): conferma
-  // di uscita, con la schermata iniziale già ripristinata sopra.
-  if (!isPortalHistoryEntry(entry) || entry.kind === "exit") {
+  // Sentinella, voce login o voce estranea sotto la prima schermata:
+  // conferma di uscita, schermata corrente già ripristinata sopra.
+  if (!isPortalHistoryEntry(entry) || entry.kind === "exit"
+      || entry.kind === "login") {
     restoreCurrentHistoryEntry();
     askExitConfirm();
     return;
   }
-  if (entry.kind === "login") {
-    restoreCurrentHistoryEntry();
-    return;
-  }
-  // Doppione della schermata corrente (creato ripristinando dopo un
-  // Indietro intercettato): si salta, nella stessa direzione.
+  // Doppione della schermata corrente (guardia Home o ripristino dopo
+  // un Indietro intercettato). Alla Home, Indietro su una Home
+  // duplicata È la richiesta di uscita: conferma, mai salto sotto la
+  // radice. Nelle sezioni il doppione si salta nella stessa direzione.
   if (sameHistoryScreen(entry, historyCurrentEntry)
       && entry.seq !== (historyCurrentEntry && historyCurrentEntry.seq)) {
-    if ((entry.seq || 0) < (historyCurrentEntry.seq || 0)) window.history.back();
-    else window.history.forward();
+    if ((entry.seq || 0) < (historyCurrentEntry.seq || 0)) {
+      if (entry.view === "home") {
+        restoreCurrentHistoryEntry();
+        askExitConfirm();
+      } else {
+        window.history.back();
+      }
+    } else {
+      window.history.forward();
+    }
     return;
   }
   // Modulo in pagina non salvato: conferma prima di cambiare schermata.
@@ -6724,6 +6763,7 @@ async function deleteAccount(form) {
 /* --------------------------- Eventi globali --------------------------- */
 
 if (typeof document !== "undefined") {
+  document.addEventListener("pointerdown", () => armHistoryGuardOnGesture(), true);
   document.addEventListener("click", async (event) => {
     const el = event.target.closest("[data-action]");
     if (!el) return;
