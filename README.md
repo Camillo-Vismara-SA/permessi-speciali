@@ -506,6 +506,11 @@ registrare niente nel log).
   vietate). La spunta PERMESSO 44 TON compare solo se il SEMIRIMORCHIO
   scelto ha il flag «può andare a 44 ton» acceso e la combinazione è
   valida a 40t (mai a 36t). Tutti i ruoli la usano.
+- **Impostazioni a scomparsa** (solo amministratore): ogni scheda
+  (Notifiche, Invita, Persone, Personalizza, Categorie, Combinazioni)
+  è una voce con freccia; si apre solo quella toccata, con menu rapido
+  in alto per saltare alla sezione scelta. La sezione aperta resta
+  ricordata sul dispositivo, per utente.
 - **Impostazioni → 🎨 Personalizza** (solo amministratore): ordine e
   visibilità delle sezioni del menu (trascina o ⬆️⬇️, interruttore
   mostra/nascondi; Impostazioni e Profilo sempre visibili), categorie

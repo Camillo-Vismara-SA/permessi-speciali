@@ -3100,6 +3100,77 @@ function viewCombinations(){
   </div>`;
 }
 
+
+/* ---------------- Impostazioni a scomparsa (accordion) ----------------
+   Ogni scheda delle Impostazioni è una voce con titolo e freccia:
+   tocco sul titolo apre quella e chiude le altre. In alto un menu
+   rapido per saltare direttamente alla sezione scelta. La sezione
+   aperta resta ricordata su questo dispositivo, per utente.
+   I corpi restano nel DOM anche da chiusi (nascosti): così un modulo
+   compilato e non salvato non perde i valori cambiando sezione, e la
+   protezione «modifiche non salvate» esistente resta attiva. */
+const SETTINGS_SECTIONS = [
+  ["notifiche", "🔔 Notifiche scadenze"],
+  ["invita", "✉️ Invita una persona"],
+  ["persone", "👥 Persone con accesso"],
+  ["personalizza", "🎨 Personalizza"],
+  ["categorie", "🚛 Categorie veicoli"],
+  ["combinazioni", "🧮 Combinazioni — mezzi e regole"],
+];
+function settingsOpenStorageKey() {
+  const me = state.profile || {};
+  return `permessi-speciali:impostazioni-aperte:${me.id || me.email || "utente"}`;
+}
+function settingsOpenSection() {
+  try {
+    if (typeof localStorage !== "undefined") {
+      const value = localStorage.getItem(settingsOpenStorageKey());
+      if (value === "") return "";
+      if (SETTINGS_SECTIONS.some(([id]) => id === value)) return value;
+    }
+  } catch (e) { /* localStorage non disponibile: si usa il default */ }
+  return "notifiche";
+}
+function setSettingsOpenSection(id) {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(settingsOpenStorageKey(), id || "");
+    }
+  } catch (e) { /* la scelta vale comunque per questa sessione */ }
+}
+function settingsSectionHTML(id, title, bodyHTML) {
+  const open = settingsOpenSection() === id;
+  return `<section class="card settings-section ${open ? "open" : ""}" id="settings-section-${id}">
+    <button type="button" class="settings-section-head" data-action="settings-toggle"
+            data-id="${id}" aria-expanded="${open}" aria-controls="settings-body-${id}">
+      <span class="settings-section-title">${title}</span>
+      <span class="settings-section-arrow" aria-hidden="true">${open ? "▲" : "▼"}</span>
+    </button>
+    <div class="settings-section-body" id="settings-body-${id}" ${open ? "" : "hidden"}>${bodyHTML}</div>
+  </section>`;
+}
+function settingsQuickMenuHTML() {
+  const open = settingsOpenSection();
+  return `<nav class="settings-quick" aria-label="Vai a una sezione delle impostazioni">
+    ${SETTINGS_SECTIONS.map(([id, label]) => `
+      <button type="button" class="settings-quick-btn ${open === id ? "active" : ""}"
+              data-action="settings-open" data-id="${id}">${label}</button>`).join("")}
+  </nav>`;
+}
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { ...module.exports, SETTINGS_SECTIONS, settingsOpenSection,
+    setSettingsOpenSection, settingsSectionHTML, settingsQuickMenuHTML };
+}
+function openSettingsSection(id, { toggle = false } = {}) {
+  const current = settingsOpenSection();
+  const next = toggle && current === id ? "" : id;
+  setSettingsOpenSection(next);
+  renderApp();
+  const head = document.querySelector(
+    `#settings-section-${next || id} .settings-section-head`);
+  if (head) head.scrollIntoView({ block: "start", behavior: "smooth" });
+}
+
 /* ---------------- Personalizza (solo admin) ---------------- */
 function personalizeNoticeHTML(){
   if(state.customizeMissing) return `<div class="form-error" role="alert">🎨 Personalizza va accesa una volta sola su Supabase: esegui <strong>migrazione-personalizza-combinazioni.sql</strong> in SQL Editor. Finché non la esegui, il portale usa i valori incorporati e qui non si può salvare.</div>`;
@@ -3144,20 +3215,17 @@ function viewPersonalizeCards(){
       <option value="forbidden" ${val==="forbidden"?"selected":""}>⚠️ Vietata</option>
     </select></div>`;
   }).join("");
-  return `
-  <div class="card"><h3>🎨 Personalizza</h3>
+  return settingsSectionHTML("personalizza", "🎨 Personalizza", `
     <p class="card-sub">Qui muovi tu le cose dove vuoi, senza toccare il codice. Le modifiche valgono per tutti gli utenti.</p>
     ${personalizeNoticeHTML()}
     <h4>Ordine e visibilità delle sezioni del menu</h4>
     <p class="card-sub">Trascina le righe oppure usa ⬆️ ⬇️. L'interruttore mostra/nasconde la sezione. Impostazioni e Profilo restano sempre visibili, così non resti mai fuori.</p>
     ${menuRows}
-  </div>
-  <div class="card"><h3>🚛 Categorie veicoli</h3>
+  `) + settingsSectionHTML("categorie", "🚛 Categorie veicoli", `
     <p class="card-sub">Aggiungi, rinomina o elimina le categorie: si aggiornano in modulo veicolo, filtri e ricerca.</p>
     ${catRows}
     <div class="mt"><button class="btn btn-primary" type="button" data-action="add-category" ${dis}>➕ Aggiungi categoria</button></div>
-  </div>
-  <div class="card"><h3>🧮 Combinazioni carichi utili — mezzi e regole</h3>
+  `) + settingsSectionHTML("combinazioni", "🧮 Combinazioni carichi utili — mezzi e regole", `
     <p class="card-sub">Trattori, semirimorchi, tare e regole di aggancio della sezione Combinazioni.</p>
     <h4>Trattori a sella</h4>${comboRows("tractor")}
     <div class="mt"><button class="btn btn-primary" type="button" data-action="add-combo-vehicle" data-kind="tractor" ${dis}>➕ Aggiungi trattore</button></div>
@@ -3167,7 +3235,7 @@ function viewPersonalizeCards(){
     <div class="field"><label for="combo-rule-tractor">Trattore</label>
       <select class="input" id="combo-rule-tractor" ${dis}>${tractors.map(v=>`<option value="${esc(v.id)}" ${v.id===state.comboRuleTractorId?"selected":""}>${esc(comboOptionLabel(v))}</option>`).join("")}</select></div>
     ${ruleRows}
-  </div>`;
+  `);
 }
 
 async function saveMenuConfig(cfg){
@@ -3315,10 +3383,11 @@ function viewSettings() {
 
   return `
     <h2>Impostazioni</h2>
-    <p class="lead">Solo l'amministratore vede questa sezione.</p>
+    <p class="lead">Solo l'amministratore vede questa sezione. Tocca una voce per aprirla:
+    si apre solo quella che scegli tu.</p>
+    ${settingsQuickMenuHTML()}
 
-    <div class="card">
-      <h3>🔔 Notifiche scadenze via email</h3>
+    ${settingsSectionHTML("notifiche", "🔔 Notifiche scadenze via email", `
       <p class="card-sub">Email automatiche prima della scadenza dei permessi, più un promemoria
       ogni giorno per quelli già scaduti. La soglia arancione decide da quanti giorni prima un
       permesso è «in scadenza» nel portale.</p>
@@ -3371,10 +3440,9 @@ function viewSettings() {
         <span class="hint">Manda subito un'email di prova agli indirizzi qui sopra (salvati), per verificare che le notifiche arrivano.</span>
       </div>
       <div id="test-email-result"></div>
-    </div>
+    `)}
 
-    <div class="card">
-      <h3>✉️ Invita una persona</h3>
+    ${settingsSectionHTML("invita", "✉️ Invita una persona", `
       <p class="card-sub">L'accesso è solo su invito. La persona riceve un'email e imposta la sua password.
       <strong>Amministratore</strong> = può modificare tutto, anche impostazioni e accessi.
       <strong>Gestore</strong> = carica e modifica veicoli, permessi e file, ma non vede le Impostazioni.
@@ -3399,10 +3467,9 @@ function viewSettings() {
         </div>
         <button class="btn btn-primary" type="submit" id="invite-submit">Invia invito</button>
       </form>
-    </div>
+    `)}
 
-    <div class="card">
-      <h3>👥 Persone con accesso (${state.profiles.length})</h3>
+    ${settingsSectionHTML("persone", `👥 Persone con accesso (${state.profiles.length})`, `
       <p class="card-sub">Cambia ruolo, decidi chi vede la 🕘 Cronologia, disattiva un accesso oppure
       elimina definitivamente un account. Gli amministratori vedono la Cronologia sempre; per gestori e
       solo visualizzazione la accendi tu persona per persona (di partenza è spenta per tutti).
@@ -3412,7 +3479,7 @@ function viewSettings() {
         <thead><tr><th>Nome</th><th>Email</th><th>Ruolo</th><th>🕘 Vede la Cronologia</th><th>Stato</th><th>Azioni</th></tr></thead>
         <tbody>${state.profiles.map(profileRowHTML).join("")}</tbody>
       </table></div>` : emptyHTML("Nessun profilo trovato.")}
-    </div>
+    `)}
     ${viewPersonalizeCards()}`;
 }
 
@@ -6216,6 +6283,12 @@ if (typeof document !== "undefined") {
         break;
       case "goto":
         navigateTo(el.dataset.view);
+        break;
+      case "settings-toggle":
+        if (isAdmin()) openSettingsSection(el.dataset.id, { toggle: true });
+        break;
+      case "settings-open":
+        if (isAdmin()) openSettingsSection(el.dataset.id);
         break;
       case "activity-refresh":
         if (canViewHistory()) loadActivityLog(true);

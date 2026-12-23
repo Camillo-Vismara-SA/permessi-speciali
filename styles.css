@@ -905,3 +905,23 @@ table.list tr.row-inactive td { color: var(--muted); }
 .drag-handle{cursor:grab;font-size:1.2rem;color:#999;padding:6px}
 .custom-rule-select{width:auto;min-width:170px}
 @media(max-width:640px){.combo-useful{font-size:2rem}.combo-forbidden{font-size:1.3rem}}
+
+/* Impostazioni a scomparsa (accordion) + menu rapido */
+.settings-quick{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px}
+.settings-quick-btn{flex:1 1 auto;min-height:48px;padding:10px 14px;border-radius:12px;
+  border:2px solid var(--border);background:var(--surface);color:inherit;
+  font:inherit;font-weight:700;cursor:pointer}
+.settings-quick-btn.active{border-color:#E49E00;background:#FFF3D6}
+.settings-section{padding:0;overflow:hidden}
+.settings-section-head{display:flex;align-items:center;justify-content:space-between;gap:12px;
+  width:100%;min-height:60px;padding:16px 20px;border:0;background:none;color:inherit;
+  font:inherit;text-align:left;cursor:pointer}
+.settings-section-title{font-size:1.05rem;font-weight:800}
+.settings-section-arrow{flex:0 0 auto;font-size:1.1rem;color:#B97E00}
+.settings-section.open .settings-section-head{background:#FFF8E6;border-bottom:1px solid var(--border)}
+.settings-section-body{padding:16px 20px 20px}
+@media(max-width:640px){
+  .settings-quick-btn{flex:1 1 44%}
+  .settings-section-head{padding:16px 15px}
+  .settings-section-body{padding:14px 15px 16px}
+}
