@@ -1063,3 +1063,35 @@ table.list tr.row-inactive td { color: var(--muted); }
   .contact-list{grid-template-columns:1fr}
   .section-title-icon .combo-icon{width:64px}
 }
+
+/* ---------- Intestazione compatta dentro le sezioni ----------
+   Niente menu completo in alto: navigazione = barra laterale
+   (tablet/computer) e barra in basso (telefono). */
+.section-topbar-inner{flex-wrap:nowrap;gap:12px;padding-top:8px;padding-bottom:8px}
+.section-home-btn{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;
+  border:1px solid rgba(35,35,35,.45);background:rgba(255,255,255,.3);
+  color:var(--brand-ink);border-radius:999px;padding:8px 14px;
+  font:inherit;font-weight:800;cursor:pointer;min-height:42px}
+.section-home-btn:hover{background:rgba(255,255,255,.55)}
+.section-logo-wrap{padding:3px 6px;border-radius:10px;flex:0 0 auto}
+.section-logo{width:42px}
+.section-heading{display:flex;flex-direction:column;line-height:1.12;min-width:0}
+.section-heading-title{font-size:1.08rem;font-weight:900;letter-spacing:-.01em;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.section-heading-sub{font-size:.7rem;font-weight:800;text-transform:uppercase;
+  letter-spacing:.06em;opacity:.72;white-space:nowrap}
+.avatar-btn{border:0;cursor:pointer;font:inherit;flex:0 0 auto}
+.section-home-btn:focus-visible,.avatar-btn:focus-visible{
+  outline:3px solid rgba(35,35,35,.55);outline-offset:2px}
+@media(max-width:720px){
+  .section-topbar-inner{gap:8px;padding:7px 10px}
+  .section-home-btn{padding:7px 11px;min-height:40px}
+  .section-logo{width:34px}
+  .section-heading-title{font-size:.98rem}
+  .section-heading-sub{display:none}
+  .section-topbar .simple-toggle{order:0;padding:7px 9px;font-size:.8rem}
+}
+@media(max-width:420px){
+  .section-home-label{display:none}
+  .section-logo-wrap{display:none}
+}

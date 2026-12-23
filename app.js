@@ -2279,6 +2279,43 @@ function navItemHTML(section, activeTab, cls) {
           </button>`;
 }
 
+/* Intestazione dentro una sezione: niente menu completo in alto
+   (la navigazione resta barra laterale su tablet/computer e barra
+   in basso sul telefono). Solo Home, logo piccolo, titolo sezione,
+   vista semplice e avatar per il Profilo. */
+function currentSectionTitle() {
+  if (state.view === "veicolo") {
+    const vehicle = vehicleById(state.selectedVehicleId);
+    return vehicle ? (vehicle.name || vehicleTypeLabel(vehicle.type)) : "Veicolo";
+  }
+  const all = [HOME_SECTION, ...MENU_SECTIONS, SETTINGS_SECTION, PROFILE_SECTION];
+  const section = all.find((m) => m.view === state.view);
+  return section ? section.label : APP_NAME;
+}
+
+function sectionHeaderHTML(me) {
+  return `
+    <header class="topbar section-topbar">
+      <div class="topbar-inner section-topbar-inner">
+        <button type="button" class="section-home-btn" data-action="goto" data-view="home"
+                aria-label="Torna alla Home del Portale Vismara">
+          <span aria-hidden="true">←</span><span class="section-home-label">Home</span>
+        </button>
+        <span class="brand-logo-wrap section-logo-wrap" aria-hidden="true">
+          <img class="brand-logo section-logo" src="${LOGO_SYMBOL_DATA_URI}" alt="" />
+        </span>
+        <span class="section-heading">
+          <span class="section-heading-title">${esc(currentSectionTitle())}</span>
+          <span class="section-heading-sub">${APP_NAME}</span>
+        </span>
+        <div class="spacer"></div>
+        ${simpleViewToggleHTML()}
+        <button type="button" class="avatar avatar-btn" data-action="goto" data-view="profilo"
+                aria-label="Apri il tuo Profilo" title="Profilo">${esc(initials(me.full_name, me.email))}</button>
+      </div>
+    </header>`;
+}
+
 function renderApp() {
   const preserved = {};
   if (pageFormDirty && typeof document !== "undefined") {
@@ -2298,7 +2335,7 @@ function renderApp() {
   const bottom = bottomNavSections();
   const moreActive = !bottom.some((m) => m.view === activeTab);
 
-  $app.innerHTML = `
+  const homeHeader = `
     <header class="topbar">
       <div class="topbar-inner">
         <button type="button" class="brand brand-home" data-action="goto" data-view="home"
@@ -2318,7 +2355,9 @@ function renderApp() {
           <button class="btn btn-ghost btn-sm" data-action="logout">Esci</button>
         </div>
       </div>
-    </header>
+    </header>`;
+  $app.innerHTML = `
+    ${state.view === "home" ? homeHeader : sectionHeaderHTML(me)}
     <div class="app-shell">
       <nav class="side-nav" aria-label="Sezioni del Portale Vismara">
         <p class="side-nav-title">Menu</p>
@@ -2473,16 +2512,13 @@ function vehicleChipsHTML(vehicle) {
 /* ------------------------- Vista semplice ------------------------- */
 
 function simpleQuickActionsHTML() {
+  /* Solo azioni operative: le sezioni si raggiungono dal menu
+     (barra laterale / barra in basso / Altro), niente secondo menu. */
+  if (!canEdit()) return "";
   return `<div class="simple-actions">
-    ${visibleMenuSections().filter(m=>["combinazioni","libro-tecnico","ttpcp","numeri"].includes(m.view)).map(m=>
-      `<button class="btn btn-ghost simple-action" data-action="goto" data-view="${m.view}"><span class="simple-action-icon" aria-hidden="true">${sectionIconHTML(m)}</span> ${m.label}</button>`
-    ).join("")}
-    ${canEdit() ? `
       <button class="btn btn-green simple-action" data-action="scan-permit">📄 Carica permesso e leggi dati</button>
       <button class="btn btn-green simple-action" data-action="scan-bulk">📚 Carica tanti permessi insieme</button>
-      <button class="btn btn-primary simple-action" data-action="new-vehicle">➕ Nuovo veicolo</button>` : ""}
-    ${canViewHistory() && menuSectionVisible("cronologia") ? `<button class="btn btn-ghost simple-action" data-action="goto" data-view="cronologia">🕘 Cronologia</button>` : ""}
-    ${isAdmin() ? `<button class="btn btn-ghost simple-action" data-action="goto" data-view="impostazioni">⚙️ Impostazioni</button>` : ""}
+      <button class="btn btn-primary simple-action" data-action="new-vehicle">➕ Nuovo veicolo</button>
   </div>`;
 }
 
