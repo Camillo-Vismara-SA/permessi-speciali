@@ -1312,19 +1312,20 @@ create table if not exists public.combination_rules (
 insert into public.combination_vehicles (kind,name,code,tare_kg,permit44,sort_order) values
   ('tractor','Volvo FMX','109',8540,false,0),('tractor','Volvo FMX','072',8560,false,1),
   ('tractor','Volvo FMX','217',8715,false,2),('tractor','Renault Linea','220',8000,false,3),
-  ('tractor','Volvo FH500','027',10300,true,4),('tractor','Volvo FH650','289',10420,true,5),
-  ('tractor','Mercedes SLT','273',14610,true,6),('tractor','Scania R500','121',15615,true,7),
-  ('tractor','Volvo FH750 no gru','043',13480,true,8),('tractor','Volvo FH750 con gru','043.1',20140,true,9),
-  ('trailer','Zorzi 12.5m','Tutti',6060,false,0),('trailer','Zorzi 13m','106',5850,false,1),
-  ('trailer','Merker 13m','033',7120,false,2),('trailer','Biga corta','097',4900,false,3),
-  ('trailer','Biga lunga','050',5600,false,4),('trailer','Sansavini corto','85',4820,false,5),
-  ('trailer','Sansavini lungo','081',6020,false,6),('trailer','Carlux Telonato','049',7900,false,7),
-  ('trailer','Müller','067',3100,false,8),('trailer','Bertoja 1','222',9600,false,9),
-  ('trailer','Bertoja 2','232',9200,false,10),('trailer','Goldhofer 1','052',11920,false,11),
-  ('trailer','Goldhofer 2','100',9900,false,12),('trailer','Rigaudo 1','040',14920,false,13),
-  ('trailer','Rigaudo 2','131',9400,false,14),('trailer','Rigaudo 3','113',12660,false,15),
-  ('trailer','Faymonville 1','073',14640,false,16),('trailer','Faymonville 2','283',17400,false,17),
-  ('trailer','Nooteboom','277',29300,false,18)
+  ('tractor','Volvo FH500','027',10300,false,4),('tractor','Volvo FH650','289',10420,false,5),
+  ('tractor','Mercedes SLT','273',14610,false,6),('tractor','Scania R500','121',15615,false,7),
+  ('tractor','Volvo FH750 no gru','043',13480,false,8),('tractor','Volvo FH750 con gru','043.1',20140,false,9),
+  -- permit44 sta sul semirimorchio: acceso tranne Biga (097/050) e Müller (067), a 36t
+  ('trailer','Zorzi 12.5m','Tutti',6060,true,0),('trailer','Zorzi 13m','106',5850,true,1),
+  ('trailer','Merker 13m','033',7120,true,2),('trailer','Biga corta','097',4900,false,3),
+  ('trailer','Biga lunga','050',5600,false,4),('trailer','Sansavini corto','85',4820,true,5),
+  ('trailer','Sansavini lungo','081',6020,true,6),('trailer','Carlux Telonato','049',7900,true,7),
+  ('trailer','Müller','067',3100,false,8),('trailer','Bertoja 1','222',9600,true,9),
+  ('trailer','Bertoja 2','232',9200,true,10),('trailer','Goldhofer 1','052',11920,true,11),
+  ('trailer','Goldhofer 2','100',9900,true,12),('trailer','Rigaudo 1','040',14920,true,13),
+  ('trailer','Rigaudo 2','131',9400,true,14),('trailer','Rigaudo 3','113',12660,true,15),
+  ('trailer','Faymonville 1','073',14640,true,16),('trailer','Faymonville 2','283',17400,true,17),
+  ('trailer','Nooteboom','277',29300,true,18)
 on conflict (kind,code) do nothing;
 
 -- Regole seed (matrice VismarAPP, 190 combinazioni).
@@ -1484,3 +1485,62 @@ select 'personalizza-combinazioni pronta' as esito,
 --    Nota: rieseguire cron.schedule con lo stesso nome aggiorna il job
 --    esistente (utile se cambi orario o secret).
 -- ============================================================================
+
+-- ============================================================================
+-- Migrazione: flag «può andare a 44 ton» sui SEMIRIMORCHI (non sui trattori)
+-- Portale permessi speciali eccezionali — Camillo Vismara SA
+-- Correzione chiesta da Sacha il 2026-12-23: nella sezione Combinazioni
+-- veicoli, il permesso 44 ton dipende dal semirimorchio.
+-- - Azzera permit44 su tutti i trattori a sella.
+-- - Accende permit44 sui semirimorchi seed validi a 40 ton (tutti tranne
+--   Biga corta 097, Biga lunga 050 e Müller 067, che restano a 36 ton).
+-- - Non tocca tare, nomi, regole di aggancio né mezzi aggiunti dall'admin
+--   (codici diversi da quelli seed restano come sono).
+-- Da eseguire una volta sola in SQL Editor: rieseguirla reimposta i flag
+-- seed sopra, annullando eventuali correzioni fatte in Personalizza.
+-- RLS invariata (lettura utenti attivi, scrittura solo amministratore).
+-- ============================================================================
+
+do $$
+begin
+  if to_regclass('public.combination_vehicles') is null then
+    raise notice 'combination_vehicles assente: esegui prima migrazione-personalizza-combinazioni.sql';
+    return;
+  end if;
+
+  -- Niente raffica di eventi in Cronologia per questo riallineamento.
+  if exists (select 1 from pg_trigger
+             where tgname = 'trg_log_combination_vehicles'
+               and tgrelid = 'public.combination_vehicles'::regclass) then
+    alter table public.combination_vehicles disable trigger trg_log_combination_vehicles;
+  end if;
+
+  update public.combination_vehicles
+     set permit44 = false
+   where kind = 'tractor' and permit44;
+
+  update public.combination_vehicles
+     set permit44 = true
+   where kind = 'trailer'
+     and code in ('Tutti','106','033','85','081','049','222','232','052',
+                  '100','040','131','113','073','283','277')
+     and not permit44;
+
+  update public.combination_vehicles
+     set permit44 = false
+   where kind = 'trailer'
+     and code in ('097','050','067')
+     and permit44;
+
+  if exists (select 1 from pg_trigger
+             where tgname = 'trg_log_combination_vehicles'
+               and tgrelid = 'public.combination_vehicles'::regclass) then
+    alter table public.combination_vehicles enable trigger trg_log_combination_vehicles;
+  end if;
+end $$;
+
+select '44ton-semirimorchi pronta' as esito,
+  (select count(*) from public.combination_vehicles
+    where kind = 'trailer' and permit44) as semirimorchi_44ton,
+  (select count(*) from public.combination_vehicles
+    where kind = 'tractor' and permit44) as trattori_44ton;

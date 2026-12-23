@@ -502,14 +502,22 @@ registrare niente nel log).
 
 - Sezione **🧮 Combinazioni carichi utili** (di fianco a Veicoli): replica della
   sezione CARICO della VismarAPP. Scegli trattore e semirimorchio, il carico
-  utile si calcola subito (limite 36/40t, spunta PERMESSO 44 TON dove
-  prevista, box rosso per le combinazioni vietate). Tutti i ruoli la usano.
+  utile si calcola subito (limite 36/40t, box rosso per le combinazioni
+  vietate). La spunta PERMESSO 44 TON compare solo se il SEMIRIMORCHIO
+  scelto ha il flag «può andare a 44 ton» acceso e la combinazione è
+  valida a 40t (mai a 36t). Tutti i ruoli la usano.
 - **Impostazioni → 🎨 Personalizza** (solo amministratore): ordine e
   visibilità delle sezioni del menu (trascina o ⬆️⬇️, interruttore
   mostra/nascondi; Impostazioni e Profilo sempre visibili), categorie
   veicoli aggiungi/rinomina/elimina con icona (eliminazione con
   riassegnazione dei veicoli), trattori/semirimorchi/tare e regole di
-  aggancio modificabili. Vale per tutti gli utenti, vista semplice compresa.
+  aggancio modificabili. L'interruttore «44 ton» sta su ogni semirimorchio
+  (default acceso tranne Biga corta/lunga e Müller, a 36t): l'admin lo
+  corregge lì. Vale per tutti gli utenti, vista semplice compresa.
+- Riallineamento una tantum del flag 44t sui semirimorchi già in database:
+  eseguire `supabase/migrazione-44ton-semirimorchi.sql` in SQL Editor
+  (azzera il flag sui trattori, accende i semirimorchi seed tranne
+  Biga/Müller; non tocca tare e regole).
 - Attivazione una tantum: eseguire in SQL Editor
   `supabase/migrazione-personalizza-combinazioni.sql` (idempotente, seed
   con i 10 trattori, 19 semirimorchi e le 190 regole della VismarAPP).

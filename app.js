@@ -681,22 +681,25 @@ function menuSectionVisible(view){ const r=menuConfig().find(x=>x.view===view); 
 const COMBO_TRACTORS=[
  ["t-109","Volvo FMX","109",8540,false],["t-072","Volvo FMX","072",8560,false],
  ["t-217","Volvo FMX","217",8715,false],["t-220","Renault Linea","220",8000,false],
- ["t-027","Volvo FH500","027",10300,true],["t-289","Volvo FH650","289",10420,true],
- ["t-273","Mercedes SLT","273",14610,true],["t-121","Scania R500","121",15615,true],
- ["t-043","Volvo FH750 no gru","043",13480,true],["t-0431","Volvo FH750 con gru","043.1",20140,true],
-].map((r,i)=>({id:r[0],kind:"tractor",name:r[1],code:r[2],tare_kg:r[3],permit44:r[4],sort_order:i}));
+ ["t-027","Volvo FH500","027",10300],["t-289","Volvo FH650","289",10420],
+ ["t-273","Mercedes SLT","273",14610],["t-121","Scania R500","121",15615],
+ ["t-043","Volvo FH750 no gru","043",13480],["t-0431","Volvo FH750 con gru","043.1",20140],
+].map((r,i)=>({id:r[0],kind:"tractor",name:r[1],code:r[2],tare_kg:r[3],permit44:false,sort_order:i}));
+/* Flag "puo andare a 44 ton": sta sul SEMIRIMORCHIO (correzione Sacha
+   2026-12-23), non sul trattore. Default acceso tranne Biga e Muller (36t);
+   l'admin lo corregge in Personalizza. */
 const COMBO_TRAILERS=[
- ["s-zorzi125","Zorzi 12.5m","Tutti",6060],["s-zorzi13","Zorzi 13m","106",5850],
- ["s-merker","Merker 13m","033",7120],["s-biga-corta","Biga corta","097",4900],
- ["s-biga-lunga","Biga lunga","050",5600],["s-sans-corto","Sansavini corto","85",4820],
- ["s-sans-lungo","Sansavini lungo","081",6020],["s-carlux","Carlux Telonato","049",7900],
- ["s-muller","Müller","067",3100],["s-bertoja1","Bertoja 1","222",9600],
- ["s-bertoja2","Bertoja 2","232",9200],["s-gold1","Goldhofer 1","052",11920],
- ["s-gold2","Goldhofer 2","100",9900],["s-rigaudo1","Rigaudo 1","040",14920],
- ["s-rigaudo2","Rigaudo 2","131",9400],["s-rigaudo3","Rigaudo 3","113",12660],
- ["s-fay1","Faymonville 1","073",14640],["s-fay2","Faymonville 2","283",17400],
- ["s-nooteboom","Nooteboom","277",29300],
-].map((r,i)=>({id:r[0],kind:"trailer",name:r[1],code:r[2],tare_kg:r[3],permit44:false,sort_order:i}));
+ ["s-zorzi125","Zorzi 12.5m","Tutti",6060,true],["s-zorzi13","Zorzi 13m","106",5850,true],
+ ["s-merker","Merker 13m","033",7120,true],["s-biga-corta","Biga corta","097",4900,false],
+ ["s-biga-lunga","Biga lunga","050",5600,false],["s-sans-corto","Sansavini corto","85",4820,true],
+ ["s-sans-lungo","Sansavini lungo","081",6020,true],["s-carlux","Carlux Telonato","049",7900,true],
+ ["s-muller","Müller","067",3100,false],["s-bertoja1","Bertoja 1","222",9600,true],
+ ["s-bertoja2","Bertoja 2","232",9200,true],["s-gold1","Goldhofer 1","052",11920,true],
+ ["s-gold2","Goldhofer 2","100",9900,true],["s-rigaudo1","Rigaudo 1","040",14920,true],
+ ["s-rigaudo2","Rigaudo 2","131",9400,true],["s-rigaudo3","Rigaudo 3","113",12660,true],
+ ["s-fay1","Faymonville 1","073",14640,true],["s-fay2","Faymonville 2","283",17400,true],
+ ["s-nooteboom","Nooteboom","277",29300,true],
+].map((r,i)=>({id:r[0],kind:"trailer",name:r[1],code:r[2],tare_kg:r[3],permit44:r[4],sort_order:i}));
 function seedComboRule(tractorId,trailerId){
   const light=["t-109","t-072","t-217","t-220"], fh750=["t-043","t-0431"];
   const mid=["t-027","t-289","t-273"];
@@ -731,7 +734,7 @@ function comboResult(tractor,trailer,permit44Checked){
   const tara=Number(tractor.tare_kg||0)+Number(trailer.tare_kg||0);
   if(rule.status==="forbidden") return {forbidden:true,tara,limitTons:null,useful:null,permit44Eligible:false};
   const baseLimit=Number(rule.limit_tons)===36?36:40;
-  const eligible=Boolean(tractor.permit44)&&baseLimit!==36;
+  const eligible=Boolean(trailer.permit44)&&baseLimit!==36;
   const limitTons=eligible&&permit44Checked?44:baseLimit;
   return {forbidden:false,tara,baseLimit,limitTons,useful:limitTons*1000-tara,permit44Eligible:eligible};
 }
@@ -3125,7 +3128,8 @@ function viewPersonalizeCards(){
   }).join("");
   const comboRows=(kind)=>comboVehicles(kind).map(v=>`<div class="custom-row">
     <span class="custom-row-main"><strong>${esc(comboOptionLabel(v))}</strong>
-    ${kind==="tractor"&&v.permit44?'<span class="muted small">· permesso 44t possibile</span>':""}</span>
+    ${kind==="trailer"&&v.permit44?'<span class="muted small">· può andare a 44 ton</span>':""}</span>
+    ${kind==="trailer"?`<label class="switch" title="Può andare a 44 ton"><input type="checkbox" data-combo44="${esc(v.id)}" ${v.permit44?"checked":""} ${dis} aria-label="Può andare a 44 ton: ${esc(v.name)}"/><span class="switch-track" aria-hidden="true"></span></label><span class="muted small">44 ton</span>`:""}
     <button class="btn btn-ghost btn-sm" type="button" data-action="edit-combo-vehicle" data-id="${esc(v.id)}" ${dis}>✏️ Modifica</button>
     <button class="btn btn-red btn-sm" type="button" data-action="delete-combo-vehicle" data-id="${esc(v.id)}" ${dis}>🗑️ Elimina</button></div>`).join("");
   const tractors=comboVehicles("tractor"), trailers=comboVehicles("trailer");
@@ -3157,7 +3161,7 @@ function viewPersonalizeCards(){
     <p class="card-sub">Trattori, semirimorchi, tare e regole di aggancio della sezione Combinazioni.</p>
     <h4>Trattori a sella</h4>${comboRows("tractor")}
     <div class="mt"><button class="btn btn-primary" type="button" data-action="add-combo-vehicle" data-kind="tractor" ${dis}>➕ Aggiungi trattore</button></div>
-    <h4 class="mt">Semirimorchi</h4>${comboRows("trailer")}
+    <h4 class="mt">Semirimorchi</h4><p class="card-sub">L'interruttore «44 ton» sta sul semirimorchio: se è acceso, nelle combinazioni valide a 40 ton compare la spunta PERMESSO 44 TON.</p>${comboRows("trailer")}
     <div class="mt"><button class="btn btn-primary" type="button" data-action="add-combo-vehicle" data-kind="trailer" ${dis}>➕ Aggiungi semirimorchio</button></div>
     <h4 class="mt">Regole per trattore</h4>
     <div class="field"><label for="combo-rule-tractor">Trattore</label>
@@ -3242,7 +3246,7 @@ function openComboVehicleForm(v,kind){
       <div class="field"><label for="combo-vehicle-tare">Tara (kg) *</label>
       <input class="input" id="combo-vehicle-tare" type="number" min="0" step="1" required value="${esc(v?.tare_kg??"")}"/></div>
     </div>
-    ${k==="tractor"?`<label class="combo-permit44"><input type="checkbox" id="combo-vehicle-44" ${v&&v.permit44?"checked":""}/><span>Può usare il PERMESSO 44 TON</span></label>`:""}
+    ${k==="trailer"?`<label class="combo-permit44"><input type="checkbox" id="combo-vehicle-44" ${v&&v.permit44?"checked":""}/><span>Può andare a 44 ton (PERMESSO 44 TON)</span></label>`:""}
     <div class="btn-row"><button class="btn btn-ghost" type="button" data-action="close-modal">Annulla</button>
     <button class="btn btn-primary" type="submit">Salva</button></div></form>`,false,{onlyIfDirty:true});
 }
@@ -3252,7 +3256,7 @@ async function saveComboVehicleForm(){
   const row={kind,name:document.getElementById("combo-vehicle-name").value.trim(),
     code:document.getElementById("combo-vehicle-code").value.trim(),
     tare_kg:Number(document.getElementById("combo-vehicle-tare").value),
-    permit44:kind==="tractor"&&Boolean(document.getElementById("combo-vehicle-44")?.checked)};
+    permit44:kind==="trailer"&&Boolean(document.getElementById("combo-vehicle-44")?.checked)};
   if(!row.name||!row.code||!Number.isFinite(row.tare_kg)||row.tare_kg<0){ toast("Controlla nome, codice e tara.","error"); return; }
   let error, newId=id;
   if(id){ ({error}=await state.supabase.from("combination_vehicles").update(row).eq("id",id)); }
@@ -3282,6 +3286,14 @@ async function confirmDeleteComboVehicle(id){
   const {error}=await state.supabase.from("combination_vehicles").delete().eq("id",id);
   if(error){ toast(friendlyError(error),"error"); return; }
   closeModal(); toast("Mezzo eliminato.","success"); await refresh();
+}
+async function saveComboTrailer44(id,checked,el){
+  const {error}=await state.supabase.from("combination_vehicles")
+    .update({permit44:checked}).eq("id",id).eq("kind","trailer");
+  if(error){ toast(friendlyError(error),"error"); if(el) el.checked=!checked; return; }
+  const v=state.comboVehicles.find(x=>x.id===id); if(v) v.permit44=checked;
+  toast(checked?"Semirimorchio abilitato a 44 ton.":"Semirimorchio non più a 44 ton.","success");
+  renderApp();
 }
 async function saveComboRule(trailerId,value){
   const row={tractor_id:state.comboRuleTractorId,trailer_id:trailerId,
@@ -6634,6 +6646,8 @@ if (typeof document !== "undefined") {
         const cfg = menuConfig().map(r=>r.view===el.dataset.menuVisible?{...r,visible:el.checked}:r);
         await saveMenuConfig(cfg);
       }
+    } else if (el.dataset && el.dataset.combo44) {
+      if (isAdmin()) await saveComboTrailer44(el.dataset.combo44, el.checked, el);
     } else if (el.dataset && el.dataset.comboRule) {
       if (isAdmin()) await saveComboRule(el.dataset.comboRule, el.value);
     } else if (el.dataset && el.dataset.profileRole) {
