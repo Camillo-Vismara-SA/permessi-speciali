@@ -11,9 +11,14 @@ ogni sezione visibile al proprio ruolo:
   rosso ed **email di preavviso** (ad esempio 30, 14, 7 e 3 giorni
   prima) agli indirizzi scelti dall'amministratore.
 - **🚛 Veicoli** — registro mezzi con schede tecniche, permessi e file.
-- **🧮 Combinazioni carichi utili** — trattore + semirimorchio: carico
-  utile, limiti 36/40/44 ton e combinazioni vietate.
+- **Combinazioni carichi utili** (icona disegno trattore + semirimorchio)
+  — trattore + semirimorchio: carico utile, limiti 36/40/44 ton e
+  combinazioni vietate.
 - **📖 Libro tecnico** — documenti PDF con ricerca parole chiave.
+- **⚖️ Pesi TTPCP** — peso totale per veicolo (40 mezzi dalla
+  VismarAPP), ricercabile per numero o nome.
+- **📞 Numeri e picchetto** — picchetto officina, soccorso stradale
+  ed emergenze 117/118/144 con pulsante chiama diretto.
 - **🕘 Cronologia** — chi ha creato, modificato o eliminato cosa
   (amministratore sempre; altri solo col flag acceso dall'admin).
 - **⚙️ Impostazioni** (solo amministratore) e **👤 Profilo**.
@@ -515,16 +520,17 @@ registrare niente nel log).
   per essere rieseguito; se compare un errore, copia il messaggio
   esatto (senza password) e chiedi aiuto prima di modificare a mano.
 
-## Combinazioni carichi utili e Personalizza
+## Combinazioni, TTPCP, Numeri e Personalizza
 
-- Sezione **🧮 Combinazioni carichi utili** (di fianco a Veicoli): replica della
+- Sezione **Combinazioni carichi utili** (di fianco a Veicoli): replica della
   sezione CARICO della VismarAPP. Scegli trattore e semirimorchio, il carico
   utile si calcola subito (limite 36/40t, box rosso per le combinazioni
   vietate). La spunta PERMESSO 44 TON compare solo se il SEMIRIMORCHIO
   scelto ha il flag «può andare a 44 ton» acceso e la combinazione è
   valida a 40t (mai a 36t). Tutti i ruoli la usano.
 - **Impostazioni a scomparsa** (solo amministratore): ogni scheda
-  (Notifiche, Invita, Persone, Personalizza, Categorie, Combinazioni)
+  (Notifiche, Invita, Persone, Personalizza, Categorie, Combinazioni,
+  Pesi TTPCP, Numeri e picchetto)
   è una voce con freccia; si apre solo quella toccata, con menu rapido
   in alto per saltare alla sezione scelta. La sezione aperta resta
   ricordata sul dispositivo, per utente.
@@ -545,3 +551,10 @@ registrare niente nel log).
   con i 10 trattori, 19 semirimorchi e le 190 regole della VismarAPP).
   Finché non è eseguita il portale usa i valori incorporati in sola
   lettura e Personalizza lo segnala.
+- **Pesi TTPCP e Numeri e picchetto**: dati esatti dalla VismarAPP
+  (40 pesi, picchetto/soccorso/emergenze con chiamata diretta `tel:`),
+  modificabili dall'admin in Impostazioni → Personalizza (schede
+  «⚖️ Pesi TTPCP» e «📞 Numeri e picchetto»). Attivazione una tantum:
+  eseguire `supabase/migrazione-ttpcp-numeri.sql` in SQL Editor
+  (idempotente, seed compreso). Finché non è eseguita le due sezioni
+  mostrano i valori incorporati in sola lettura.

@@ -666,10 +666,14 @@ const MENU_SECTIONS=[
    description:"Permessi speciali in scadenza, scaduti e validi, dal più urgente."},
   {view:"veicoli",label:"Veicoli",shortLabel:"Veicoli",icon:"🚛",
    description:"Registro mezzi, schede tecniche, permessi e file di ogni veicolo."},
-  {view:"combinazioni",label:"Combinazioni carichi utili",shortLabel:"Combinazioni",icon:"🧮",
+  {view:"combinazioni",label:"Combinazioni carichi utili",shortLabel:"Combinazioni",icon:"combinazioni",
    description:"Trattore + semirimorchio: carico utile, limiti e combinazioni vietate."},
   {view:"libro-tecnico",label:"Libro tecnico",shortLabel:"Libro tecnico",icon:"📖",
    description:"Documenti tecnici PDF con ricerca parole chiave per pagina."},
+  {view:"ttpcp",label:"Pesi TTPCP",shortLabel:"TTPCP",icon:"⚖️",
+   description:"Peso totale per veicolo, ricercabile per numero o nome."},
+  {view:"numeri",label:"Numeri e picchetto",shortLabel:"Numeri",icon:"📞",
+   description:"Picchetto officina, soccorso stradale ed emergenze: chiama diretto."},
   {view:"cronologia",label:"Cronologia",shortLabel:"Cronologia",icon:"🕘",
    description:"Chi ha creato, modificato o eliminato cosa nel portale."},
 ];
@@ -683,7 +687,17 @@ const DEFAULT_MENU_CONFIG=MENU_SECTIONS.map(m=>({view:m.view,visible:true}));
 function normalizeMenuConfig(cfg){
   const out=[]; const seen=new Set();
   (Array.isArray(cfg)?cfg:[]).forEach(r=>{ if(r&&MENU_SECTIONS.some(m=>m.view===r.view)&&!seen.has(r.view)){seen.add(r.view);out.push({view:r.view,visible:r.visible!==false});} });
-  MENU_SECTIONS.forEach(m=>{ if(!seen.has(m.view)) out.push({view:m.view,visible:true}); });
+  // Sezioni nuove (non ancora nella config salvata): inserite dopo la
+  // sezione precedente nell'ordine di default, non in fondo al menu.
+  MENU_SECTIONS.forEach((m,i)=>{
+    if(seen.has(m.view)) return;
+    let at=0;
+    for(let j=i-1;j>=0;j--){
+      const k=out.findIndex(r=>r.view===MENU_SECTIONS[j].view);
+      if(k>=0){ at=k+1; break; }
+    }
+    out.splice(at,0,{view:m.view,visible:true});
+  });
   return out;
 }
 function menuConfig(){ return normalizeMenuConfig(typeof state!=="undefined"?state.menuConfig:null); }
@@ -775,12 +789,70 @@ function comboResult(tractor,trailer,permit44Checked){
   const limitTons=eligible&&permit44Checked?44:baseLimit;
   return {forbidden:false,tara,baseLimit,limitTons,useful:limitTons*1000-tara,permit44Eligible:eligible};
 }
+/* Pesi TTPCP e Numeri/picchetto: dati esatti dalla VismarAPP di Sacha.
+   Seed incorporato; admin puo modificarli in Personalizza (DB). */
+const TTPCP_SEED=[
+  [19,"Volvo 4 assi",32],[21,"Renault Lander",18],[27,"Volvo FH12 500",26],
+  [33,"Merker",36],[40,"Rigaudo 1",46],[43,"Volvo Fassi",26],
+  [49,"Carlux telonato",36],[50,"Biga lunga",29],[52,"Goldhofer 1",47],
+  [67,"Müller",18],[72,"Volvo FMX",18],[73,"Faymonville 1",43],
+  [80,"Scania 4 assi",32],[81,"Sansavini 1",36],[85,"Sansavini 2",38],
+  [97,"Biga corta",29],[100,"Goldhofer 2",40],[106,"Zorzi",37.5],
+  [109,"Volvo FMX",18],[113,"Rigaudo 3",47],[121,"Scania Palfinger",26],
+  [123,"Zorzi",37.5],[124,"Zorzi",37.5],[129,"Zorzi",37.5],
+  [131,"Rigaudo 2",42],[132,"Iveco 5ton",5],[133,"Zorzi",37.5],
+  [134,"Zorzi",37.5],[161,"Zorzi",37.5],[162,"Zorzi",37.5],
+  [163,"Zorzi",37.5],[216,"Volvo FM 3 assi",26],[217,"Volvo FMX",18],
+  [220,"Volvo linea",18],[222,"Bertoja 1",36],[232,"Bertoja 2",36],
+  [272,"Man Palfinger",32],[273,"Mercedes 4 assi",32],
+  [277,"Nooteboom 4+2",78],[283,"Faymonville 2",82],
+].map((r,i)=>({id:"seed-ttpcp-"+r[0],fleet_number:String(r[0]),vehicle_name:r[1],
+  weight_tons:r[2],sort_order:i}));
+const CONTACT_SEED=[
+  ["officina","Picchetto Officina","Assistenza tecnica 24/7","+41 79 528 03 41"],
+  ["officina","Soccorso Stradale Agustoni","Recupero mezzi pesanti","+41 91 604 20 00"],
+  ["officina","Wolfi Soccorso Stradale","Officina mobile / Recupero","+41 91 880 55 55"],
+  ["emergenza","Polizia","","117"],
+  ["emergenza","Pompieri","","118"],
+  ["emergenza","Ambulanza","","144"],
+].map((r,i)=>({id:"seed-contact-"+i,group_key:r[0],name:r[1],description:r[2],
+  phone:r[3],sort_order:i}));
+function ttpcpRows(){
+  const rows=(typeof state!=="undefined"&&state.ttpcpWeights&&state.ttpcpWeights.length)
+    ?state.ttpcpWeights:TTPCP_SEED;
+  return [...rows].sort((a,b)=>
+    (parseInt(a.fleet_number,10)||0)-(parseInt(b.fleet_number,10)||0)
+    || String(a.vehicle_name).localeCompare(String(b.vehicle_name),"it"));
+}
+function contactRows(){
+  const rows=(typeof state!=="undefined"&&state.contacts&&state.contacts.length)
+    ?state.contacts:CONTACT_SEED;
+  return [...rows].sort((a,b)=>(a.sort_order??0)-(b.sort_order??0));
+}
+function ttpcpFilter(rows,query){
+  const q=normalizeText(query||"").trim();
+  if(!q) return rows;
+  return rows.filter(r=>q.split(/\s+/).every(w=>
+    normalizeText(`${r.fleet_number} ${r.vehicle_name}`).includes(w)));
+}
+function contactTelHref(contact){
+  const raw=String(contact.phone||"").replace(/[^+0-9]/g,"");
+  return "tel:"+raw;
+}
+function fmtTons(value){
+  const n=Number(value);
+  return (Number.isFinite(n)?String(n).replace(".",","):String(value))+" t";
+}
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { ...module.exports, COMBO_TRACTORS, COMBO_TRAILERS, SEED_COMBO_RULES, DEFAULT_CATEGORIES, APP_NAME, MENU_SECTIONS, normalizeMenuConfig };
+  module.exports = { ...module.exports, COMBO_TRACTORS, COMBO_TRAILERS, SEED_COMBO_RULES, DEFAULT_CATEGORIES, APP_NAME, MENU_SECTIONS, normalizeMenuConfig, TTPCP_SEED, CONTACT_SEED, ttpcpFilter, contactTelHref, fmtTons };
 }
 function isCustomizeTableMissing(error){
   const text=`${error&&error.code?error.code:""} ${error&&error.message?error.message:""}`;
   return /42P01|PGRST205|portal_customization|vehicle_categories|combination_vehicles|combination_rules/i.test(text);
+}
+function isReferenceTableMissing(error){
+  const text=`${error&&error.code?error.code:""} ${error&&error.message?error.message:""}`;
+  return /42P01|PGRST205|ttpcp_weights|portal_contacts/i.test(text);
 }
 
 const ICON_INK = "#232323";
@@ -951,6 +1023,33 @@ const ICON_OPTIONS = [
   { value: "altro", label: "Altro" },
 ];
 
+/* Icona Combinazioni: trattore a sella + segno + + semirimorchio,
+   disegno SVG nello stile delle icone veicolo, chiaro anche piccolo. */
+function comboIconSVG(label = "Combinazioni carichi utili") {
+  return `<svg class="combo-icon" viewBox="0 0 120 72" role="img" aria-label="${esc(label)}" focusable="false"><title>${esc(label)}</title>
+    ${SVG_GROUND}
+    <path d="M4 50 V30 a4 4 0 0 1 4 -4 h13 l9 10 v14 z" fill="${ICON_BODY}" ${SVG_STROKE}/>
+    <path d="M9 31 h10 l7 8 H9 z" fill="${ICON_GLASS}" ${SVG_STROKE}/>
+    <line x1="4" y1="50" x2="42" y2="50" ${SVG_STROKE}/>
+    <rect x="30" y="42" width="12" height="5" rx="2" fill="${ICON_INK}"/>
+    ${svgWheel(13)}${svgWheel(34)}
+    <line x1="54" y1="24" x2="54" y2="42" stroke="${ICON_INK}" stroke-width="5" stroke-linecap="round"/>
+    <line x1="45" y1="33" x2="63" y2="33" stroke="${ICON_INK}" stroke-width="5" stroke-linecap="round"/>
+    <rect x="70" y="20" width="46" height="26" rx="2" fill="${ICON_BODY}" ${SVG_STROKE}/>
+    <line x1="70" y1="29" x2="116" y2="29" stroke="${ICON_INK}" stroke-width="2"/>
+    <line x1="85" y1="20" x2="85" y2="46" stroke="${ICON_INK}" stroke-width="2"/>
+    <line x1="100" y1="20" x2="100" y2="46" stroke="${ICON_INK}" stroke-width="2"/>
+    <line x1="74" y1="46" x2="74" y2="58" ${SVG_STROKE}/>
+    <line x1="70" y1="59" x2="78" y2="59" ${SVG_STROKE}/>
+    <line x1="70" y1="50" x2="116" y2="50" ${SVG_STROKE}/>
+    ${svgWheel(96)}${svgWheel(110)}
+  </svg>`;
+}
+function sectionIconHTML(section) {
+  if (section && section.view === "combinazioni") return comboIconSVG(section.label);
+  return section ? section.icon : "";
+}
+
 function vehicleIconSVG(icon, label = "") {
   const art = VEHICLE_ICONS[icon] || VEHICLE_ICONS.altro;
   const title = label ? `<title>${esc(label)}</title>` : "";
@@ -984,6 +1083,8 @@ const state = {
   booksError: "",
   categories: [], menuConfig: null, comboVehicles: [], comboRules: [],
   customizeMissing: false, customizeError: "",
+  ttpcpWeights: [], contacts: [], referenceMissing: false, referenceError: "",
+  ttpcpSearch: "",
   comboTractorId: "", comboTrailerId: "", comboPermit44: false,
   comboRuleTractorId: "",
   bookSearch: "",
@@ -999,7 +1100,7 @@ const state = {
     orange_threshold_days: DEFAULT_ORANGE_THRESHOLD,
     expired_reminders_enabled: true,
   },
-  view: "home",             // home | panoramica | veicoli | veicolo | combinazioni | libro-tecnico | cronologia | impostazioni | profilo
+  view: "home",             // home | panoramica | veicoli | veicolo | combinazioni | libro-tecnico | ttpcp | numeri | cronologia | impostazioni | profilo
   activity: {               // cronologia eventi (solo admin, caricata su richiesta)
     items: [], loaded: false, loading: false, missing: false, error: "",
     hasMore: false, search: "", actionFilter: "tutti", entityFilter: "tutti",
@@ -1144,7 +1245,7 @@ function simpleViewToggleHTML(extraClass = "") {
    («Chiudere senza salvare?»); se l'utente resta, la cronologia è
    già a posto. Filtri e ricerca non creano voci. */
 
-const HISTORY_VIEWS = ["home", "panoramica", "veicoli", "veicolo", "combinazioni", "libro-tecnico", "cronologia", "impostazioni", "profilo"];
+const HISTORY_VIEWS = ["home", "panoramica", "veicoli", "veicolo", "combinazioni", "libro-tecnico", "ttpcp", "numeri", "cronologia", "impostazioni", "profilo"];
 
 function routeHashFor(view, vehicleId) {
   if (view === "veicolo" && vehicleId) return `#/veicolo/${encodeURIComponent(vehicleId)}`;
@@ -1155,7 +1256,7 @@ function routeHashFor(view, vehicleId) {
 // (#access_token=...&type=invite) non viene mai interpretato come rotta.
 function parseRouteHash(hash) {
   if (hash === "#/" || hash === "#/home") return { view: "home", vehicleId: null };
-  const match = /^#\/(panoramica|veicoli|combinazioni|libro-tecnico|cronologia|impostazioni|profilo)$/.exec(hash || "");
+  const match = /^#\/(panoramica|veicoli|combinazioni|libro-tecnico|ttpcp|numeri|cronologia|impostazioni|profilo)$/.exec(hash || "");
   if (match) return { view: match[1], vehicleId: null };
   const vehicle = /^#\/veicolo\/([^/]+)$/.exec(hash || "");
   if (vehicle) {
@@ -1875,7 +1976,8 @@ async function loadData() {
   const userId = state.session.user.id;
 
   const [profileRes, vehiclesRes, permitsRes, settingsRes, documentsRes, booksRes,
-         customRes, categoriesRes, comboVehiclesRes, comboRulesRes] = await Promise.all([
+         customRes, categoriesRes, comboVehiclesRes, comboRulesRes,
+         ttpcpRes, contactsRes] = await Promise.all([
     sb.from("profiles").select("*").eq("id", userId).maybeSingle(),
     sb.from("vehicles").select("*").order("name"),
     sb.from("permits").select("*").order("expiry_date"),
@@ -1886,6 +1988,8 @@ async function loadData() {
     sb.from("vehicle_categories").select("*").order("sort_order"),
     sb.from("combination_vehicles").select("*").order("sort_order"),
     sb.from("combination_rules").select("*"),
+    sb.from("ttpcp_weights").select("*").order("sort_order"),
+    sb.from("portal_contacts").select("*").order("sort_order"),
   ]);
   for (const res of [profileRes, vehiclesRes, permitsRes]) {
     if (res.error) throw res.error;
@@ -1929,6 +2033,17 @@ async function loadData() {
     state.categories = categoriesRes.data || [];
     state.comboVehicles = comboVehiclesRes.data || [];
     state.comboRules = comboRulesRes.data || [];
+  }
+  // Pesi TTPCP e Numeri: tabella assente = valori VismarAPP incorporati.
+  const refErr = [ttpcpRes, contactsRes].find(r=>r.error);
+  if (refErr) {
+    state.ttpcpWeights = []; state.contacts = [];
+    state.referenceMissing = isReferenceTableMissing(refErr.error);
+    state.referenceError = state.referenceMissing ? "" : friendlyError(refErr.error);
+  } else {
+    state.referenceMissing = false; state.referenceError = "";
+    state.ttpcpWeights = ttpcpRes.data || [];
+    state.contacts = contactsRes.data || [];
   }
   // Le impostazioni servono a tutti per la soglia arancione; se la lettura
   // non è consentita si usano i valori di default senza bloccare il portale.
@@ -2159,7 +2274,7 @@ function navItemHTML(section, activeTab, cls) {
   return `<button type="button" class="${cls} ${active ? "active" : ""}"
             data-action="goto" data-view="${section.view}"
             ${active ? 'aria-current="page"' : ""}>
-            <span class="nav-icon" aria-hidden="true">${section.icon}</span>
+            <span class="nav-icon" aria-hidden="true">${sectionIconHTML(section)}</span>
             <span class="nav-label">${esc(cls === "bottom-nav-item" ? (section.shortLabel || section.label) : section.label)}</span>${badge}
           </button>`;
 }
@@ -2240,7 +2355,7 @@ function openMoreMenu() {
       ${portalSections().map((m) => `
         <button type="button" class="more-menu-item ${activeTab === m.view ? "active" : ""}"
                 data-action="more-goto" data-view="${m.view}">
-          <span class="more-menu-icon" aria-hidden="true">${m.icon}</span>
+          <span class="more-menu-icon" aria-hidden="true">${sectionIconHTML(m)}</span>
           <span class="more-menu-text"><strong>${esc(m.label)}</strong>
           <span>${esc(m.description || "")}</span></span>
           <span class="more-menu-arrow" aria-hidden="true">›</span>
@@ -2272,6 +2387,13 @@ function homeCardExtraHTML(view) {
     const n = state.vehicles.filter((v) => !v.is_archived).length;
     return `<span class="home-card-meta">${n} ${n === 1 ? "veicolo registrato" : "veicoli registrati"}</span>`;
   }
+  if (view === "ttpcp") {
+    const n = ttpcpRows().length;
+    return `<span class="home-card-meta">${n} veicoli con peso TTPCP</span>`;
+  }
+  if (view === "numeri") {
+    return `<span class="home-card-meta">Picchetto, soccorso ed emergenze</span>`;
+  }
   if (view === "libro-tecnico" && state.books.length) {
     return `<span class="home-card-meta">${state.books.length} ${state.books.length === 1 ? "documento caricato" : "documenti caricati"}</span>`;
   }
@@ -2297,7 +2419,7 @@ function viewHome() {
     <div class="home-grid" role="navigation" aria-label="Sezioni del Portale Vismara">
       ${cards.map((m) => `
         <button type="button" class="home-card" data-action="goto" data-view="${m.view}">
-          <span class="home-card-icon" aria-hidden="true">${m.icon}</span>
+          <span class="home-card-icon" aria-hidden="true">${sectionIconHTML(m)}</span>
           <span class="home-card-title">${esc(m.label)}</span>
           <span class="home-card-desc">${esc(m.description || "")}</span>
           ${homeCardExtraHTML(m.view)}
@@ -2313,6 +2435,8 @@ function renderView() {
     case "veicolo": return viewVehicleDetail();
     case "combinazioni": return viewCombinations();
     case "libro-tecnico": return viewTechnicalBooks();
+    case "ttpcp": return viewTtpсp();
+    case "numeri": return viewContacts();
     case "cronologia": return canViewHistory() ? viewActivityLog() : viewHome();
     case "impostazioni": return isAdmin() ? viewSettings() : viewHome();
     case "profilo": return viewProfile();
@@ -2350,8 +2474,8 @@ function vehicleChipsHTML(vehicle) {
 
 function simpleQuickActionsHTML() {
   return `<div class="simple-actions">
-    ${visibleMenuSections().filter(m=>["combinazioni","libro-tecnico"].includes(m.view)).map(m=>
-      `<button class="btn btn-ghost simple-action" data-action="goto" data-view="${m.view}">${m.icon} ${m.label}</button>`
+    ${visibleMenuSections().filter(m=>["combinazioni","libro-tecnico","ttpcp","numeri"].includes(m.view)).map(m=>
+      `<button class="btn btn-ghost simple-action" data-action="goto" data-view="${m.view}"><span class="simple-action-icon" aria-hidden="true">${sectionIconHTML(m)}</span> ${m.label}</button>`
     ).join("")}
     ${canEdit() ? `
       <button class="btn btn-green simple-action" data-action="scan-permit">📄 Carica permesso e leggi dati</button>
@@ -3219,7 +3343,7 @@ function viewCombinations(){
       <div class="combo-limit">Calcolato su ${res.limitTons} ton</div>
     </div>`;
   }
-  return `<h2>🧮 Combinazioni carichi utili</h2>
+  return `<h2><span class="section-title-icon" aria-hidden="true">${comboIconSVG()}</span> Combinazioni carichi utili</h2>
   <p class="lead">Scegli trattore e semirimorchio: il carico utile si calcola subito.</p>
   ${state.customizeMissing?`<div class="form-ok">Valori incorporati dalla tua VismarAPP. Per modificarli da Impostazioni → 🎨 Personalizza va eseguita una volta sola la migrazione su Supabase (migrazione-personalizza-combinazioni.sql).</div>`:""}
   <div class="card combo-card">
@@ -3238,6 +3362,70 @@ function viewCombinations(){
 }
 
 
+/* ---------------- Pesi TTPCP ---------------- */
+function referenceNoticeHTML(){
+  if(state.referenceMissing) return `<div class="form-ok">Valori incorporati dalla tua VismarAPP. Per modificarli da Impostazioni → 🎨 Personalizza va eseguita una volta sola la migrazione su Supabase (migrazione-ttpcp-numeri.sql).</div>`;
+  if(state.referenceError) return `<div class="form-error" role="alert">${esc(state.referenceError)}</div>`;
+  return "";
+}
+function ttpcpResultsHTML(){
+  const rows=ttpcpFilter(ttpcpRows(), state.ttpcpSearch);
+  if(!rows.length) return emptyHTML("Nessun veicolo trovato. Prova con il numero o il nome, es. 113 o Rigaudo.");
+  return `<div class="ttpcp-list" role="table" aria-label="Pesi totali TTPCP">
+    <div class="ttpcp-row ttpcp-head" role="row"><span>N°</span><span>Veicolo</span><span>Peso</span></div>
+    ${rows.map(r=>`<div class="ttpcp-row" role="row">
+      <span class="ttpcp-num">${esc(r.fleet_number)}</span>
+      <span class="ttpcp-name">${esc(r.vehicle_name)}</span>
+      <span class="ttpcp-weight">${esc(fmtTons(r.weight_tons))}</span>
+    </div>`).join("")}
+  </div>
+  <p class="small muted">${rows.length} ${rows.length===1?"veicolo":"veicoli"}</p>`;
+}
+function viewTtpсp(){
+  return `<h2>⚖️ Pesi TTPCP</h2>
+  <p class="lead">Peso totale per veicolo. Cerca per numero o nome.</p>
+  ${referenceNoticeHTML()}
+  <div class="card">
+    <div class="field search-field">
+      <label for="ttpcp-search">🔎 Cerca numero o veicolo</label>
+      <input class="input" id="ttpcp-search" type="search" autocomplete="off"
+             placeholder="Es. 113, Rigaudo, Zorzi…" value="${esc(state.ttpcpSearch)}" />
+    </div>
+    <div id="ttpcp-results">${ttpcpResultsHTML()}</div>
+    <p class="small muted">Supporto ausiliario, non sostituisce la documentazione ufficiale.</p>
+  </div>`;
+}
+function refreshTtpсpResults(){
+  const box=document.getElementById("ttpcp-results");
+  if(box) box.innerHTML=ttpcpResultsHTML();
+}
+
+/* ---------------- Numeri e picchetto ---------------- */
+function contactCardHTML(contact){
+  const emergency=contact.group_key==="emergenza";
+  return `<a class="contact-card ${emergency?"emergency":""}" href="${esc(contactTelHref(contact))}"
+      aria-label="Chiama ${esc(contact.name)} ${esc(contact.phone)}">
+    <span class="contact-main">
+      <span class="contact-name">${emergency?"🚨 ":""}${esc(contact.name)}</span>
+      ${contact.description?`<span class="contact-desc">${esc(contact.description)}</span>`:""}
+      <span class="contact-phone">${esc(contact.phone)}</span>
+    </span>
+    <span class="contact-call" aria-hidden="true">📞<span>Chiama</span></span>
+  </a>`;
+}
+function viewContacts(){
+  const rows=contactRows();
+  const officina=rows.filter(c=>c.group_key!=="emergenza");
+  const emergenza=rows.filter(c=>c.group_key==="emergenza");
+  return `<h2>📞 Numeri e picchetto</h2>
+  <p class="lead">Tocca un numero per chiamare subito.</p>
+  ${referenceNoticeHTML()}
+  <h3 class="contact-group-title">Officina e soccorso</h3>
+  <div class="contact-list">${officina.map(contactCardHTML).join("")}</div>
+  <h3 class="contact-group-title">Emergenza</h3>
+  <div class="contact-list">${emergenza.map(contactCardHTML).join("")}</div>`;
+}
+
 /* ---------------- Impostazioni a scomparsa (accordion) ----------------
    Ogni scheda delle Impostazioni è una voce con titolo e freccia:
    tocco sul titolo apre quella e chiude le altre. In alto un menu
@@ -3252,7 +3440,9 @@ const SETTINGS_SECTIONS = [
   ["persone", "👥 Persone con accesso"],
   ["personalizza", "🎨 Personalizza"],
   ["categorie", "🚛 Categorie veicoli"],
-  ["combinazioni", "🧮 Combinazioni — mezzi e regole"],
+  ["combinazioni", "Combinazioni — mezzi e regole"],
+  ["ttpcp", "⚖️ Pesi TTPCP"],
+  ["numeri", "📞 Numeri e picchetto"],
 ];
 function settingsOpenStorageKey() {
   const me = state.profile || {};
@@ -3321,7 +3511,7 @@ function viewPersonalizeCards(){
     const m=MENU_SECTIONS.find(x=>x.view===r.view);
     return `<div class="custom-row" draggable="${state.customizeMissing?"false":"true"}" data-menu-row="${r.view}">
       <span class="drag-handle" aria-hidden="true">⠿</span>
-      <span class="custom-row-main"><strong>${m.icon} ${m.label}</strong></span>
+      <span class="custom-row-main"><strong><span class="custom-row-icon" aria-hidden="true">${sectionIconHTML(m)}</span> ${m.label}</strong></span>
       <button class="btn btn-ghost btn-sm" type="button" data-action="menu-move" data-view="${r.view}" data-dir="-1" ${dis} ${i===0?"disabled":""} aria-label="Sposta su ${m.label}">⬆️</button>
       <button class="btn btn-ghost btn-sm" type="button" data-action="menu-move" data-view="${r.view}" data-dir="1" ${dis} ${i===cfg.length-1?"disabled":""} aria-label="Sposta giù ${m.label}">⬇️</button>
       <label class="switch" title="Mostra nel menu"><input type="checkbox" data-menu-visible="${r.view}" ${r.visible?"checked":""} ${dis} aria-label="Mostra ${m.label} nel menu"/><span class="switch-track" aria-hidden="true"></span></label>
@@ -3362,7 +3552,7 @@ function viewPersonalizeCards(){
     <p class="card-sub">Aggiungi, rinomina o elimina le categorie: si aggiornano in modulo veicolo, filtri e ricerca.</p>
     ${catRows}
     <div class="mt"><button class="btn btn-primary" type="button" data-action="add-category" ${dis}>➕ Aggiungi categoria</button></div>
-  `) + settingsSectionHTML("combinazioni", "🧮 Combinazioni carichi utili — mezzi e regole", `
+  `) + settingsSectionHTML("combinazioni", `<span class="section-title-icon" aria-hidden="true">${comboIconSVG()}</span> Combinazioni carichi utili — mezzi e regole`, `
     <p class="card-sub">Trattori, semirimorchi, tare e regole di aggancio della sezione Combinazioni.</p>
     <h4>Trattori a sella</h4>${comboRows("tractor")}
     <div class="mt"><button class="btn btn-primary" type="button" data-action="add-combo-vehicle" data-kind="tractor" ${dis}>➕ Aggiungi trattore</button></div>
@@ -3372,6 +3562,24 @@ function viewPersonalizeCards(){
     <div class="field"><label for="combo-rule-tractor">Trattore</label>
       <select class="input" id="combo-rule-tractor" ${dis}>${tractors.map(v=>`<option value="${esc(v.id)}" ${v.id===state.comboRuleTractorId?"selected":""}>${esc(comboOptionLabel(v))}</option>`).join("")}</select></div>
     ${ruleRows}
+  `) + settingsSectionHTML("ttpcp", "⚖️ Pesi TTPCP", `
+    <p class="card-sub">Peso totale TTPCP per veicolo: aggiungi, modifica o elimina le righe. Si vedono subito nella sezione Pesi TTPCP.</p>
+    ${state.referenceMissing?`<div class="form-error" role="alert">Per salvare le modifiche va eseguita una volta sola la migrazione su Supabase (migrazione-ttpcp-numeri.sql). Finché non la esegui, valgono i valori incorporati dalla VismarAPP.</div>`:""}
+    ${ttpcpRows().map(r=>`<div class="custom-row">
+      <span class="custom-row-main"><strong>N° ${esc(r.fleet_number)} · ${esc(r.vehicle_name)}</strong>
+      <span class="muted small">${esc(fmtTons(r.weight_tons))}</span></span>
+      <button class="btn btn-ghost btn-sm" type="button" data-action="edit-ttpcp" data-id="${esc(r.id)}" ${state.referenceMissing?"disabled":""}>✏️ Modifica</button>
+      <button class="btn btn-red btn-sm" type="button" data-action="delete-ttpcp" data-id="${esc(r.id)}" ${state.referenceMissing?"disabled":""}>🗑️ Elimina</button></div>`).join("")}
+    <div class="mt"><button class="btn btn-primary" type="button" data-action="add-ttpcp" ${state.referenceMissing?"disabled":""}>➕ Aggiungi veicolo TTPCP</button></div>
+  `) + settingsSectionHTML("numeri", "📞 Numeri e picchetto", `
+    <p class="card-sub">Contatti con pulsante chiama diretto: aggiungi, modifica o elimina.</p>
+    ${state.referenceMissing?`<div class="form-error" role="alert">Per salvare le modifiche va eseguita una volta sola la migrazione su Supabase (migrazione-ttpcp-numeri.sql). Finché non la esegui, valgono i numeri incorporati dalla VismarAPP.</div>`:""}
+    ${contactRows().map(c=>`<div class="custom-row">
+      <span class="custom-row-main"><strong>${c.group_key==="emergenza"?"🚨 ":""}${esc(c.name)}</strong>
+      <span class="muted small">${esc(c.phone)}${c.description?" · "+esc(c.description):""}</span></span>
+      <button class="btn btn-ghost btn-sm" type="button" data-action="edit-contact" data-id="${esc(c.id)}" ${state.referenceMissing?"disabled":""}>✏️ Modifica</button>
+      <button class="btn btn-red btn-sm" type="button" data-action="delete-contact" data-id="${esc(c.id)}" ${state.referenceMissing?"disabled":""}>🗑️ Elimina</button></div>`).join("")}
+    <div class="mt"><button class="btn btn-primary" type="button" data-action="add-contact" ${state.referenceMissing?"disabled":""}>➕ Aggiungi numero</button></div>
   `);
 }
 
@@ -3512,6 +3720,89 @@ async function saveComboRule(trailerId,value){
   toast("Regola salvata.","success");
 }
 
+function openTtpсpForm(row){
+  openModal(`<h3>${row?"✏️ Modifica":"➕ Aggiungi"} veicolo TTPCP</h3>
+  <form id="ttpcp-form"><input type="hidden" id="ttpcp-id" value="${esc(row?.id||"")}"/>
+    <div class="form-grid">
+      <div class="field"><label for="ttpcp-number">N° veicolo *</label>
+      <input class="input" id="ttpcp-number" required value="${esc(row?.fleet_number||"")}" placeholder="Es. 113"/></div>
+      <div class="field"><label for="ttpcp-weight">Peso totale (t) *</label>
+      <input class="input" id="ttpcp-weight" type="number" min="0" step="0.1" required value="${esc(row?.weight_tons??"")}" placeholder="Es. 37.5"/></div>
+    </div>
+    <div class="field"><label for="ttpcp-name">Veicolo *</label>
+    <input class="input" id="ttpcp-name" required value="${esc(row?.vehicle_name||"")}" placeholder="Es. Rigaudo 3"/></div>
+    <div class="btn-row"><button class="btn btn-ghost" type="button" data-action="close-modal">Annulla</button>
+    <button class="btn btn-primary" type="submit">Salva</button></div></form>`,false,{onlyIfDirty:true});
+}
+async function saveTtpсpForm(){
+  const id=document.getElementById("ttpcp-id").value;
+  const row={fleet_number:document.getElementById("ttpcp-number").value.trim(),
+    vehicle_name:document.getElementById("ttpcp-name").value.trim(),
+    weight_tons:Number(document.getElementById("ttpcp-weight").value)};
+  if(!row.fleet_number||!row.vehicle_name||!Number.isFinite(row.weight_tons)||row.weight_tons<=0){
+    toast("Controlla numero, veicolo e peso.","error"); return; }
+  let error;
+  if(id){ ({error}=await state.supabase.from("ttpcp_weights").update(row).eq("id",id)); }
+  else{ row.sort_order=ttpcpRows().length;
+    ({error}=await state.supabase.from("ttpcp_weights").insert(row)); }
+  if(error){ toast(friendlyError(error),"error"); return; }
+  closeModal(); toast("Peso TTPCP salvato.","success"); await refresh();
+}
+async function deleteTtpсp(id){
+  const r=ttpcpRows().find(x=>x.id===id); if(!r) return;
+  openModal(`<h3>🗑️ Elimina riga TTPCP</h3><p class="modal-sub">Eliminare «N° ${esc(r.fleet_number)} · ${esc(r.vehicle_name)} · ${esc(fmtTons(r.weight_tons))}» dai pesi TTPCP?</p>
+  <div class="btn-row"><button class="btn btn-ghost" type="button" data-action="close-modal">Annulla</button>
+  <button class="btn btn-red" type="button" data-action="confirm-delete-ttpcp" data-id="${esc(id)}">Elimina</button></div>`);
+}
+async function confirmDeleteTtpсp(id){
+  const {error}=await state.supabase.from("ttpcp_weights").delete().eq("id",id);
+  if(error){ toast(friendlyError(error),"error"); return; }
+  closeModal(); toast("Riga TTPCP eliminata.","success"); await refresh();
+}
+function openContactForm(contact){
+  openModal(`<h3>${contact?"✏️ Modifica":"➕ Aggiungi"} numero</h3>
+  <form id="contact-form"><input type="hidden" id="contact-id" value="${esc(contact?.id||"")}"/>
+    <div class="field"><label for="contact-name">Nome *</label>
+    <input class="input" id="contact-name" required value="${esc(contact?.name||"")}" placeholder="Es. Picchetto Officina"/></div>
+    <div class="field"><label for="contact-description">Descrizione</label>
+    <input class="input" id="contact-description" value="${esc(contact?.description||"")}" placeholder="Es. Assistenza tecnica 24/7"/></div>
+    <div class="form-grid">
+      <div class="field"><label for="contact-phone">Telefono *</label>
+      <input class="input" id="contact-phone" type="tel" required value="${esc(contact?.phone||"")}" placeholder="Es. +41 79 528 03 41"/></div>
+      <div class="field"><label for="contact-group">Gruppo</label>
+      <select class="input" id="contact-group">
+        <option value="officina" ${contact&&contact.group_key!=="emergenza"?"selected":""}>Officina e soccorso</option>
+        <option value="emergenza" ${contact&&contact.group_key==="emergenza"?"selected":""}>Emergenza</option>
+      </select></div>
+    </div>
+    <div class="btn-row"><button class="btn btn-ghost" type="button" data-action="close-modal">Annulla</button>
+    <button class="btn btn-primary" type="submit">Salva</button></div></form>`,false,{onlyIfDirty:true});
+}
+async function saveContactForm(){
+  const id=document.getElementById("contact-id").value;
+  const row={name:document.getElementById("contact-name").value.trim(),
+    description:document.getElementById("contact-description").value.trim(),
+    phone:document.getElementById("contact-phone").value.trim(),
+    group_key:document.getElementById("contact-group").value};
+  if(!row.name||!row.phone){ toast("Controlla nome e telefono.","error"); return; }
+  let error;
+  if(id){ ({error}=await state.supabase.from("portal_contacts").update(row).eq("id",id)); }
+  else{ row.sort_order=contactRows().length;
+    ({error}=await state.supabase.from("portal_contacts").insert(row)); }
+  if(error){ toast(friendlyError(error),"error"); return; }
+  closeModal(); toast("Numero salvato.","success"); await refresh();
+}
+async function deleteContact(id){
+  const c=contactRows().find(x=>x.id===id); if(!c) return;
+  openModal(`<h3>🗑️ Elimina numero</h3><p class="modal-sub">Eliminare «${esc(c.name)} · ${esc(c.phone)}» dai numeri e picchetto?</p>
+  <div class="btn-row"><button class="btn btn-ghost" type="button" data-action="close-modal">Annulla</button>
+  <button class="btn btn-red" type="button" data-action="confirm-delete-contact" data-id="${esc(id)}">Elimina</button></div>`);
+}
+async function confirmDeleteContact(id){
+  const {error}=await state.supabase.from("portal_contacts").delete().eq("id",id);
+  if(error){ toast(friendlyError(error),"error"); return; }
+  closeModal(); toast("Numero eliminato.","success"); await refresh();
+}
 
 function viewSettings() {
   const s = state.settings;
@@ -6637,6 +6928,34 @@ if (typeof document !== "undefined") {
       case "confirm-delete-combo-vehicle":
         if (isAdmin()) await confirmDeleteComboVehicle(el.dataset.id);
         break;
+      case "add-ttpcp":
+        if (isAdmin()) openTtpсpForm(null);
+        break;
+      case "edit-ttpcp": {
+        const r=ttpcpRows().find(x=>x.id===el.dataset.id);
+        if (isAdmin() && r) openTtpсpForm(r);
+        break;
+      }
+      case "delete-ttpcp":
+        if (isAdmin()) await deleteTtpсp(el.dataset.id);
+        break;
+      case "confirm-delete-ttpcp":
+        if (isAdmin()) await confirmDeleteTtpсp(el.dataset.id);
+        break;
+      case "add-contact":
+        if (isAdmin()) openContactForm(null);
+        break;
+      case "edit-contact": {
+        const c=contactRows().find(x=>x.id===el.dataset.id);
+        if (isAdmin() && c) openContactForm(c);
+        break;
+      }
+      case "delete-contact":
+        if (isAdmin()) await deleteContact(el.dataset.id);
+        break;
+      case "confirm-delete-contact":
+        if (isAdmin()) await confirmDeleteContact(el.dataset.id);
+        break;
       case "add-book":
         if (canEdit()) openBookForm();
         break;
@@ -6735,6 +7054,9 @@ if (typeof document !== "undefined") {
       refreshActivityResults();
       clearTimeout(state.activity._searchTimer);
       state.activity._searchTimer = setTimeout(() => loadActivityLog(true), 350);
+    } else if (event.target.id === "ttpcp-search") {
+      state.ttpcpSearch = event.target.value;
+      refreshTtpсpResults();
     } else if (event.target.id === "book-search") {
       state.bookSearch = event.target.value;
       clearTimeout(state._bookSearchTimer);
@@ -6932,6 +7254,10 @@ if (typeof document !== "undefined") {
       if (isAdmin()) await saveCategoryForm();
     } else if (form.id === "combo-vehicle-form") {
       if (isAdmin()) await saveComboVehicleForm();
+    } else if (form.id === "ttpcp-form") {
+      if (isAdmin()) await saveTtpсpForm();
+    } else if (form.id === "contact-form") {
+      if (isAdmin()) await saveContactForm();
     } else if (form.id === "delete-account-form") {
       if (isAdmin()) await deleteAccount(form);
     }
