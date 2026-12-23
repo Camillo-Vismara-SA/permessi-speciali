@@ -111,6 +111,31 @@ limite bucket a 50 MB e aggiunge la Cronologia dei libri); finché non
 è attiva, la sezione lo segnala e il resto del portale funziona
 normalmente. Permessi e schede tecniche restano con limite 20 MB.
 
+
+### Oggetti del libro tecnico (card con foto)
+
+Nella sezione **📖 Libro tecnico** ci sono due schede grandi:
+**🧰 Oggetti** e **📖 Libro e ricerca**. In Oggetti ci sono le card con
+foto dei **150 oggetti/veicoli** del Libro tecnico Vismara 2027
+(316 pagine), con ricerca per nome e filtri categoria/capitolo;
+toccando una card il visualizzatore si apre alla prima pagina
+dell'oggetto e Prec./Succ. restano dentro le sue pagine. Le card si
+aprono sul libro caricato da 316 pagine (se ce n'è più d'uno, il più
+recente; se il libro non è caricato, la sezione lo segnala). Tutti i
+ruoli attivi vedono gli oggetti; caricamento/rinomina/eliminazione
+libro restano nella scheda Libro e ricerca.
+
+L'indice oggetti è **incorporato in `app.js`** (`BOOK_OBJECTS`:
+titolo, capitolo, categoria, pagine, foto) e le miniature stanno in
+`oggetti-foto.js` (150 miniature WebP 320px come data URI, circa
+1,4 MB, caricato solo aprendo la vista Oggetti; data URI perché la
+pubblicazione GitHub accetta solo file di testo). Nessuna tabella DB aggiuntiva. **Nuova
+versione del libro:** rigenerare indice e miniature dal nuovo PDF
+(sommario/intestazioni pagina per pagina + ritaglio foto dalla prima
+pagina di ogni oggetto), sostituire `BOOK_OBJECTS` e `oggetti-foto.js`,
+aggiornare `BOOK_OBJECTS_PAGES` se cambia il numero di pagine, alzare
+la cache `?v=` in `index.html` e ripubblicare.
+
 ## Caricare tanti permessi insieme
 
 Con **📚 Carica tanti permessi insieme** (Panoramica o Veicoli,

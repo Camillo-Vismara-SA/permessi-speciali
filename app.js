@@ -1092,6 +1092,10 @@ const state = {
   bookResults: [],
   bookSearched: false,
   bookSearchBusy: false,
+  bookTab: "oggetti",       // oggetti | libro (schede nella sezione Libro tecnico)
+  bookObjectSearch: "",
+  bookObjectCategory: "tutte",
+  bookObjectChapter: "tutti",
   settings: {               // notification_settings (singleton id=1)
     id: 1,
     enabled: true,
@@ -1749,6 +1753,126 @@ function bookSnippetHTML(pageText, query) {
     + (end < text.length ? "…" : "");
 }
 
+
+/* Oggetti del Libro tecnico Vismara 2027 (316 pagine): indice incorporato
+   ricavato dal sommario/intestazioni del PDF, con foto miniatura in
+   oggetti-foto.js (caricate solo aprendo la vista Oggetti, lazy loading;
+   data URI perché la pubblicazione GitHub accetta solo file di testo).
+   Nessuna tabella DB: per una nuova versione del libro vanno rigenerati
+   questo indice e le miniature (vedi README, sezione Libro tecnico).
+   Toccando una card si apre il visualizzatore esistente alla prima
+   pagina dell'oggetto, con Prec./Succ. dentro le sue pagine. */
+const BOOK_OBJECTS = [["Jekko 527","Mini gru","Sollevamenti",4,5,"001-jekko-527.webp"],["Jekko 1040","Mini gru","Sollevamenti",6,7,"002-jekko-1040.webp"],["ORMIG 5","Gru semoventi","Sollevamenti",8,9,"003-ormig-5.webp"],["ORMIG 35iE","Gru semoventi","Sollevamenti",10,13,"004-ormig-35ie.webp"],["Liebherr LTM 1040","Autogru","Sollevamenti",14,19,"005-liebherr-ltm-1040.webp"],["Liebherr LTC 1050","Autogru","Sollevamenti",20,30,"006-liebherr-ltc-1050.webp"],["Liebherr LTM 1070","Autogru","Sollevamenti",31,40,"007-liebherr-ltm-1070.webp"],["Liebherr LTM 1100-4.2","Autogru","Sollevamenti",41,51,"008-liebherr-ltm-1100-4-2.webp"],["Liebherr LTM 1150.5","Autogru","Sollevamenti",52,62,"009-liebherr-ltm-1150-5.webp"],["Liebherr LTM 1220.5","Autogru","Sollevamenti",63,74,"010-liebherr-ltm-1220-5.webp"],["LiebherrMK80","Gru automontanti","Sollevamenti",75,77,"011-liebherrmk80.webp"],["ISUZU","Camion gru","Sollevamenti",78,78,"012-isuzu.webp"],["Scania R 500 Palfinger 27000 6x4 N°121","Camion gru","Sollevamenti",79,86,"013-scania-r-500-palfinger-27000-6x4-n121.webp"],["VOLVO FH 750 FASSI 6x4 N°043","Camion gru","Sollevamenti",87,90,"014-volvo-fh-750-fassi-6x4-n043.webp"],["Man TGS 8x2 Palfinger 92000 N°272","Camion gru","Sollevamenti",91,113,"015-man-tgs-8x2-palfinger-92000-n272.webp"],["MERCEDES SLT 8x4","Trattori a sella","Trasporti",115,115,"016-mercedes-slt-8x4.webp"],["VOLVO FH 500 6x4 N°027","Trattori a sella","Trasporti",116,116,"017-volvo-fh-500-6x4-n027.webp"],["VOLVO FMX 500 4x2 XTrack N°217","Trattori a sella","Trasporti",117,117,"018-volvo-fmx-500-4x2-xtrack-n217.webp"],["RENAUL Lander 4x2","Trattori a sella","Trasporti",118,118,"019-renaul-lander-4x2.webp"],["Volvo FM 6x2 - PLE N°216","Motrici","Trasporti",119,119,"020-volvo-fm-6x2-ple-n216.webp"],["Auwaerter TI 80678","Rimorchi","Trasporti",120,120,"021-auwaerter-ti-80678.webp"],["Muller/Mitteltal","Rimorchi","Trasporti",121,121,"022-muller-mitteltal.webp"],["ZORZI pianale semplice","Semirimorchi","Trasporti",122,122,"023-zorzi-pianale-semplice.webp"],["SANSAVINI N° 081","Semirimorchi","Trasporti",123,123,"024-sansavini-n-081.webp"],["SANSAVINI N° 085","Semirimorchi","Trasporti",124,124,"025-sansavini-n-085.webp"],["ZORZI pianale semplice N° 106","Semirimorchi","Trasporti",125,125,"026-zorzi-pianale-semplice-n-106.webp"],["MERKER pianale semplice N° 33","Semirimorchi","Trasporti",126,126,"027-merker-pianale-semplice-n-33.webp"],["BERTOJA N° 232","Semirimorchi","Trasporti",127,127,"028-bertoja-n-232.webp"],["GOLDHOFER N°100","Semirimorchi","Trasporti",128,128,"029-goldhofer-n100.webp"],["GOLDHOFER N°52","Semirimorchi","Trasporti",129,129,"030-goldhofer-n52.webp"],["RIGAUDO N° 113","Semirimorchi","Trasporti",130,130,"031-rigaudo-n-113.webp"],["RIGAUDO N° 131","Semirimorchi","Trasporti",131,131,"032-rigaudo-n-131.webp"],["BERTOJA N° 222","Semirimorchi","Trasporti",132,132,"033-bertoja-n-222.webp"],["FAYMONVILLE N°283","Semirimorchi","Trasporti",133,134,"034-faymonville-n283.webp"],["FAYMONVILLE N°073","Semirimorchi","Trasporti",135,135,"035-faymonville-n073.webp"],["NOOTEBOOM 0+4+T1","Semirimorchi","Trasporti",137,138,"036-nooteboom-0-4-t1.webp"],["NOOTEBOOM 2+4+T1","Semirimorchi","Trasporti",139,140,"037-nooteboom-2-4-t1.webp"],["NOOTEBOOM 0+4+T2","Semirimorchi","Trasporti",141,142,"038-nooteboom-0-4-t2.webp"],["NOOTEBOOM 2+4+T2","Semirimorchi","Trasporti",143,144,"039-nooteboom-2-4-t2.webp"],["Lanz Marti SAZ-29 N° 50","Semirimorchi","Trasporti",145,145,"040-lanz-marti-saz-29-n-50.webp"],["Lanz Marti SAZ-29 N° 97","Semirimorchi","Trasporti",146,146,"041-lanz-marti-saz-29-n-97.webp"],["CARLUX N° 49","Semirimorchi","Trasporti",147,147,"042-carlux-n-49.webp"],["Ancoraggio del carico","Fissaggio del carico","Trasporti",148,148,"043-ancoraggio-del-carico.webp"],["Sporgenze","Sporgenze del carico","Trasporti",149,149,"044-sporgenze.webp"],["Jekko JVM 800 R","Ventosa","Ventose",151,151,"045-jekko-jvm-800-r.webp"],["Jekko MR 800.4","Ventosa","Ventose",152,152,"046-jekko-mr-800-4.webp"],["Levo DSMH2/12V","Ventosa","Ventose",153,153,"047-levo-dsmh2-12v.webp"],["Jekko MPK 06","Ventosa","Ventose",154,160,"048-jekko-mpk-06.webp"],["Ventosa Jekko","Ventosa","Ventose",161,161,"049-ventosa-jekko.webp"],["Piastre/Legni di ripartizione","Piastre di ripartizione","Movimentazione e accessori",163,163,"050-piastre-legni-di-ripartizione.webp"],["Piastre carrabile 80 t","Piastre di ripartizione","Movimentazione e accessori",164,164,"051-piastre-carrabile-80-t.webp"],["CAVALLETTE IDRAULICHE","Cavallette","Movimentazione e accessori",165,165,"052-cavallette-idrauliche.webp"],["CARRELI PUTRELLE","Cavallette","Movimentazione e accessori",166,166,"053-carreli-putrelle.webp"],["CAVALLETTE MANUALE 3 t","Cavallette","Movimentazione e accessori",167,167,"054-cavallette-manuale-3-t.webp"],["CAPRETTA 2 T","Cavallette","Movimentazione e accessori",168,168,"055-capretta-2-t.webp"],["BARELLA DI SOLLEVAMENTO","Barella di sollevamento","Movimentazione e accessori",169,169,"056-barella-di-sollevamento.webp"],["SICUREZZA","Barella di sollevamento","Movimentazione e accessori",170,170,"057-sicurezza.webp"],["BARELLA DI SOLLEVAMENTO","Barella di sollevamento","Movimentazione e accessori",171,171,"058-barella-di-sollevamento.webp"],["Cassa mobile","Casse intercambiabili","Movimentazione e accessori",172,172,"059-cassa-mobile.webp"],["Distanziali","Distanziali","Movimentazione e accessori",173,173,"060-distanziali.webp"],["Portata 10 t","Distanziali","Movimentazione e accessori",174,174,"061-portata-10-t.webp"],["Distanziali 50 Modulift","Distanziali","Movimentazione e accessori",175,175,"062-distanziali-50-modulift.webp"],["Distanziali 50 Modulift In magazzino 1 pz. 8 m totali componibili","Distanziali","Movimentazione e accessori",176,176,"063-distanziali-50-modulift-in-magazzino-1-pz-8-m-to.webp"],["Distanziali 34 Modulift","Distanziali","Movimentazione e accessori",177,177,"064-distanziali-34-modulift.webp"],["Distanziali 34 In magazzino 2 pz. 6 m totali componibili","Distanziali","Movimentazione e accessori",178,178,"065-distanziali-34-in-magazzino-2-pz-6-m-totali-comp.webp"],["Carri elettrici 8 t","Carrelli spostamento macchinari","Movimentazione e accessori",179,179,"066-carri-elettrici-8-t.webp"],["Carri elettrici 15 t","Carrelli spostamento macchinari","Movimentazione e accessori",180,180,"067-carri-elettrici-15-t.webp"],["Carri manuali girevoli 6 t","Carrelli spostamento macchinari","Movimentazione e accessori",181,181,"068-carri-manuali-girevoli-6-t.webp"],["Carri manuali 6 t","Carrelli spostamento macchinari","Movimentazione e accessori",182,182,"069-carri-manuali-6-t.webp"],["Carri manuali 20 t","Carrelli spostamento macchinari","Movimentazione e accessori",183,183,"070-carri-manuali-20-t.webp"],["Cuscini ad Aria","Carrelli spostamento macchinari","Movimentazione e accessori",184,184,"071-cuscini-ad-aria.webp"],["Compressore Atlas","Compressore","Movimentazione e accessori",185,185,"072-compressore-atlas.webp"],["Martinetto 5 t","Martinetti","Movimentazione e accessori",186,187,"073-martinetto-5-t.webp"],["Martinetto 10 t","Martinetti","Movimentazione e accessori",188,188,"074-martinetto-10-t.webp"],["Martinetto 15 t","Martinetti","Movimentazione e accessori",189,189,"075-martinetto-15-t.webp"],["Martinetti a cilindro 10/50 t","Martinetti","Movimentazione e accessori",190,190,"076-martinetti-a-cilindro-10-50-t.webp"],["Martinetti ad aria 9.5 t","Martinetti","Movimentazione e accessori",191,191,"077-martinetti-ad-aria-9-5-t.webp"],["Carrelli casse forti","Martinetti","Movimentazione e accessori",192,192,"078-carrelli-casse-forti.webp"],["Grilli e golfari","Grilli","Movimentazione e accessori",193,193,"079-grilli-e-golfari.webp"],["Profili portate","Putrelle","Movimentazione e accessori",194,194,"080-profili-portate.webp"],["Gancio per forche","Sollevatori","Sollevatori",196,196,"081-gancio-per-forche.webp"],["Transpallet","Sollevatori","Sollevatori",197,197,"082-transpallet.webp"],["Sollevatore a colonna manuale","Sollevatori","Sollevatori",198,198,"083-sollevatore-a-colonna-manuale.webp"],["Still EXV 16 l","Sollevatori","Sollevatori",199,199,"084-still-exv-16-l.webp"],["Linde 50 elettrico","Sollevatori","Sollevatori",200,200,"085-linde-50-elettrico.webp"],["Linde 80 termico","Sollevatori","Sollevatori",201,201,"086-linde-80-termico.webp"],["Rubag 3.5 Elettrico","Sollevatori","Sollevatori",202,202,"087-rubag-3-5-elettrico.webp"],["Rubag 3.5 Termico","Sollevatori","Sollevatori",203,203,"088-rubag-3-5-termico.webp"],["Dieci apollo 25.6","Sollevatori","Sollevatori",204,204,"089-dieci-apollo-25-6.webp"],["JCB 535 – 140","Sollevatori","Sollevatori",205,208,"090-jcb-535-140.webp"],["DIECI Pegasus 50.21","Sollevatori","Sollevatori",209,210,"091-dieci-pegasus-50-21.webp"],["ATLAS QAS 14 LT","Torri faro","Generatori e illuminazione",212,212,"092-atlas-qas-14-lt.webp"],["LUX M11 Plus x1","Torri faro","Generatori e illuminazione",213,214,"093-lux-m11-plus-x1.webp"],["LUX C10 x 2","Torri faro","Generatori e illuminazione",215,215,"094-lux-c10-x-2.webp"],["LUX S10 x 1","Torri faro","Generatori e illuminazione",216,216,"095-lux-s10-x-1.webp"],["PAGLIERO 145 ALU","Navicelle autocarrate","Navicelle",217,217,"096-pagliero-145-alu.webp"],["MULTITEL 145 ALU – MITSUBISHI","Navicelle autocarrate","Navicelle",218,218,"097-multitel-145-alu-mitsubishi.webp"],["PAGLIERO MJ 201","Navicelle autocarrate","Navicelle",219,220,"098-pagliero-mj-201.webp"],["PAGLIERO MT204EX","Navicelle autocarrate","Navicelle",221,222,"099-pagliero-mt204ex.webp"],["RUTHMANN TBR 220","Navicelle autocarrate","Navicelle",223,224,"100-ruthmann-tbr-220.webp"],["PAGLIERO MX 250","Navicelle autocarrate","Navicelle",225,225,"101-pagliero-mx-250.webp"],["PAGLIERO MX 250 NISSAN","Navicelle autocarrate","Navicelle",226,227,"102-pagliero-mx-250-nissan.webp"],["MULTITEL MX 250 – IVECO","Navicelle autocarrate","Navicelle",228,228,"103-multitel-mx-250-iveco.webp"],["MULTITEL MTE 270","Navicelle autocarrate","Navicelle",229,232,"104-multitel-mte-270.webp"],["RUTHMANN TB 270","Navicelle autocarrate","Navicelle",233,234,"105-ruthmann-tb-270.webp"],["RUTHMANN TB 270 PRO","Navicelle autocarrate","Navicelle",235,236,"106-ruthmann-tb-270-pro.webp"],["VERSALIFT VTX-240 – IVECO DAILY","Navicelle autocarrate","Navicelle",237,243,"107-versalift-vtx-240-iveco-daily.webp"],["PALFINGER WUMAG","Navicelle autocarrate","Navicelle",244,246,"108-palfinger-wumag.webp"],["JLG TOUCAN 10 E","Navicelle a braccio","Navicelle",247,247,"109-jlg-toucan-10-e.webp"],["ML10EJ SINOBOOM","Navicelle a braccio","Navicelle",248,248,"110-ml10ej-sinoboom.webp"],["JLG TOUCAN 12E Plus","Navicelle a braccio","Navicelle",249,249,"111-jlg-toucan-12e-plus.webp"],["JLG E300 AJP","Navicelle a braccio","Navicelle",250,250,"112-jlg-e300-ajp.webp"],["JLG M450 AJ – ELETTRICA","Navicelle a braccio","Navicelle",251,251,"113-jlg-m450-aj-elettrica.webp"],["JLG M450 AJ MOTORE","Navicelle a braccio","Navicelle",252,252,"114-jlg-m450-aj-motore.webp"],["JLG 510 AJ","Navicelle a braccio","Navicelle",253,253,"115-jlg-510-aj.webp"],["JLG 520 AJ","Navicelle a braccio","Navicelle",254,254,"116-jlg-520-aj.webp"],["JLG 600 AJ","Navicelle a braccio","Navicelle",255,255,"117-jlg-600-aj.webp"],["JLG 660 SJ","Navicelle a braccio","Navicelle",256,256,"118-jlg-660-sj.webp"],["JLG 800 AJ","Navicelle a braccio","Navicelle",257,257,"119-jlg-800-aj.webp"],["JLG 860 SJ","Navicelle a braccio","Navicelle",258,258,"120-jlg-860-sj.webp"],["JLG 20 AM","Navicelle a pantografo","Navicelle",259,259,"121-jlg-20-am.webp"],["JLG 30 AM","Navicelle a pantografo","Navicelle",260,260,"122-jlg-30-am.webp"],["BRAVI LEONARDO HD","Navicelle a pantografo","Navicelle",261,261,"123-bravi-leonardo-hd.webp"],["MANTALL XE60 MINI/ED PLUS","Navicelle a pantografo","Navicelle",262,262,"124-mantall-xe60-mini-ed-plus.webp"],["JLG 1230 ES","Navicelle a pantografo","Navicelle",263,263,"125-jlg-1230-es.webp"],["JLG 1930 ES","Navicelle a pantografo","Navicelle",264,264,"126-jlg-1930-es.webp"],["SINOBOOM 1932 ME","Navicelle a pantografo","Navicelle",265,265,"127-sinoboom-1932-me.webp"],["HAULOTTE OPTIMUM 8","Navicelle a pantografo","Navicelle",266,266,"128-haulotte-optimum-8.webp"],["JLG 2030 ES","Navicelle a pantografo","Navicelle",267,267,"129-jlg-2030-es.webp"],["JLG 2630 ES","Navicelle a pantografo","Navicelle",268,268,"130-jlg-2630-es.webp"],["SINOBOOM 2732","Navicelle a pantografo","Navicelle",269,269,"131-sinoboom-2732.webp"],["MANTALL XE 80 W","Navicelle a pantografo","Navicelle",270,270,"132-mantall-xe-80-w.webp"],["JLG 2646 ES","Navicelle a pantografo","Navicelle",271,271,"133-jlg-2646-es.webp"],["JLG 3246 ES","Navicelle a pantografo","Navicelle",272,272,"134-jlg-3246-es.webp"],["SINOBOOM 3346 E","Navicelle a pantografo","Navicelle",273,273,"135-sinoboom-3346-e.webp"],["HAULOTTE COMPACT 12","Navicelle a pantografo","Navicelle",274,274,"136-haulotte-compact-12.webp"],["SINOBOOM 4047 E","Navicelle a pantografo","Navicelle",275,275,"137-sinoboom-4047-e.webp"],["MANTALL XE 140 W","Navicelle a pantografo","Navicelle",276,276,"138-mantall-xe-140-w.webp"],["MANTALL XE 160 W","Navicelle a pantografo","Navicelle",277,277,"139-mantall-xe-160-w.webp"],["JLG 3369 LE","Navicelle a pantografo","Navicelle",278,278,"140-jlg-3369-le.webp"],["JLG M 4069","Navicelle a pantografo","Navicelle",279,279,"141-jlg-m-4069.webp"],["BIBI 870 BL EVO","Navicelle a pantografo","Navicelle",280,280,"142-bibi-870-bl-evo.webp"],["SNORKEL SL 30 RT","Navicelle a pantografo","Navicelle",281,281,"143-snorkel-sl-30-rt.webp"],["JLG 330 LRT","Navicelle a pantografo","Navicelle",282,282,"144-jlg-330-lrt.webp"],["JLG 530 LRT","Navicelle a pantografo","Navicelle",283,283,"145-jlg-530-lrt.webp"],["AIRO XL 19 RTD","Navicelle a pantografo","Navicelle",284,284,"146-airo-xl-19-rtd.webp"],["JLG X14 J","Navicelle a ragno","Navicelle",285,285,"147-jlg-x14-j.webp"],["JLG X20 J PLUS","Navicelle a ragno","Navicelle",286,286,"148-jlg-x20-j-plus.webp"],["MULTITEL SMX 250","Navicelle a ragno","Navicelle",287,287,"149-multitel-smx-250.webp"],["Segnaletica di cantiere (schemi)","Segnaletica di cantiere","Segnaletica di cantiere",288,315,"150-segnaletica-di-cantiere-schemi.webp"]];
+
+const BOOK_OBJECTS_PAGES = 316;
+
+function bookObjects() {
+  return BOOK_OBJECTS.map((r, i) => ({
+    index: i, title: r[0], chapter: r[1], category: r[2],
+    start: r[3], end: r[4], img: r[5],
+  }));
+}
+
+function filteredBookObjects() {
+  const terms = normalizeText(state.bookObjectSearch).split(/\s+/).filter(Boolean);
+  return bookObjects().filter((o) => {
+    if (state.bookObjectCategory !== "tutte" && o.category !== state.bookObjectCategory) return false;
+    if (state.bookObjectChapter !== "tutti" && o.chapter !== state.bookObjectChapter) return false;
+    if (!terms.length) return true;
+    const hay = normalizeText(`${o.title} ${o.chapter} ${o.category}`);
+    return terms.every((t) => hay.includes(t));
+  });
+}
+
+// Libro principale per gli oggetti: quello da 316 pagine; in mancanza,
+// il più recente (created_at) tra quelli caricati.
+function mainTechnicalBook() {
+  if (!state.books.length) return null;
+  const exact = state.books.filter((b) => Number(b.page_count) === BOOK_OBJECTS_PAGES);
+  const pool = exact.length ? exact : state.books;
+  return [...pool].sort((a, b) =>
+    String(b.created_at || "").localeCompare(String(a.created_at || "")))[0];
+}
+
+function bookObjectCardHTML(o) {
+  const pages = o.start === o.end ? `Pagina ${o.start}` : `Pagine ${o.start}–${o.end}`;
+  return `
+    <button type="button" class="book-object-card" data-action="open-book-object" data-index="${o.index}"
+            aria-label="Apri ${esc(o.title)}, ${pages}">
+      <img class="book-object-img" src="${esc((typeof window !== "undefined" && window.BOOK_OBJECT_PHOTOS && window.BOOK_OBJECT_PHOTOS[o.img]) || "")}" alt="" loading="lazy" decoding="async" />
+      <span class="book-object-body">
+        <span class="book-object-title">${esc(o.title)}</span>
+        <span class="book-object-meta">${esc(o.chapter)}</span>
+        <span class="book-object-pages">${pages}</span>
+      </span>
+    </button>`;
+}
+
+function bookObjectsGridHTML() {
+  const list = filteredBookObjects();
+  if (!list.length) {
+    return emptyHTML("Nessun oggetto trovato. Prova con un altro nome o togli i filtri.");
+  }
+  return `
+    <p class="book-results-count"><strong>${list.length}</strong> ${list.length === 1 ? "oggetto" : "oggetti"}</p>
+    <div class="book-objects-grid">${list.map(bookObjectCardHTML).join("")}</div>`;
+}
+
+function refreshBookObjects() {
+  const box = document.getElementById("book-objects-results");
+  if (box) box.innerHTML = bookObjectsGridHTML();
+}
+
+function bookObjectsHTML() {
+  if (typeof document !== "undefined" && !(window.BOOK_OBJECT_PHOTOS)) {
+    loadScriptOnce("oggetti-foto.js?v=28").then(() => refreshBookObjects()).catch(() => {});
+  }
+  const categories = [...new Set(bookObjects().map((o) => o.category))];
+  const chapters = [...new Set(bookObjects()
+    .filter((o) => state.bookObjectCategory === "tutte" || o.category === state.bookObjectCategory)
+    .map((o) => o.chapter))];
+  const main = mainTechnicalBook();
+  return `
+    <div class="card book-search-card">
+      <div class="field">
+        <label for="book-object-search">🔎 Cerca oggetto o veicolo</label>
+        <input class="input book-search-input" id="book-object-search" type="search" autocomplete="off"
+               placeholder="Es. Liebherr, Rigaudo, navicella, ventosa…"
+               value="${esc(state.bookObjectSearch)}" />
+      </div>
+      <div class="book-search-row">
+        <div class="field">
+          <label for="book-object-category">Categoria</label>
+          <select class="input" id="book-object-category">
+            <option value="tutte" ${state.bookObjectCategory === "tutte" ? "selected" : ""}>Tutte le categorie</option>
+            ${categories.map((c) => `<option value="${esc(c)}" ${state.bookObjectCategory === c ? "selected" : ""}>${esc(c)}</option>`).join("")}
+          </select>
+        </div>
+        <div class="field">
+          <label for="book-object-chapter">Capitolo</label>
+          <select class="input" id="book-object-chapter">
+            <option value="tutti" ${state.bookObjectChapter === "tutti" ? "selected" : ""}>Tutti i capitoli</option>
+            ${chapters.map((c) => `<option value="${esc(c)}" ${state.bookObjectChapter === c ? "selected" : ""}>${esc(c)}</option>`).join("")}
+          </select>
+        </div>
+      </div>
+      ${main ? `<p class="hint">Tocca una card: il libro si apre alle pagine di quell'oggetto.</p>`
+        : `<p class="hint">⚠️ Il libro tecnico non è ancora caricato nel portale: le card si vedono, ma per aprire le pagine va caricato il PDF nella scheda «Libro e ricerca».</p>`}
+      <div id="book-objects-results">${bookObjectsGridHTML()}</div>
+    </div>`;
+}
+
+function bookTabsHTML() {
+  const tab = state.bookTab === "libro" ? "libro" : "oggetti";
+  return `
+    <div class="book-tabs" role="tablist" aria-label="Libro tecnico">
+      <button type="button" role="tab" aria-selected="${tab === "oggetti"}"
+              class="book-tab ${tab === "oggetti" ? "active" : ""}" data-action="book-tab" data-tab="oggetti">🧰 Oggetti</button>
+      <button type="button" role="tab" aria-selected="${tab === "libro"}"
+              class="book-tab ${tab === "libro" ? "active" : ""}" data-action="book-tab" data-tab="libro">📖 Libro e ricerca</button>
+    </div>`;
+}
+
 function bookById(id) { return state.books.find((b) => b.id === id) || null; }
 
 function bookCardHTML(book) {
@@ -1811,12 +1935,23 @@ function refreshBookResults() {
 
 function viewTechnicalBooks() {
   const admin = canEdit(); // admin o gestore
-  if (state.booksMissing) {
-    return `
-      <div class="page-head"><div>
+  const tab = state.bookTab === "libro" ? "libro" : "oggetti";
+  const head = `
+    <div class="page-head">
+      <div>
         <h2>📖 Libro tecnico</h2>
-        <p class="lead">PDF tecnici grandi con ricerca delle parole chiave dentro il file.</p>
-      </div></div>
+        <p class="lead">${tab === "oggetti"
+          ? "Tutti gli oggetti e veicoli del libro, con foto: tocca una card e si apre alle sue pagine."
+          : "Cerca una parola chiave dentro i PDF tecnici e apri subito la pagina giusta."}</p>
+      </div>
+      ${admin && tab === "libro" ? `<span class="head-actions">
+        <button class="btn btn-primary" data-action="add-book">➕ Carica libro tecnico (PDF)</button>
+      </span>` : ""}
+    </div>
+    ${bookTabsHTML()}`;
+  if (tab === "oggetti") return head + bookObjectsHTML();
+  if (state.booksMissing) {
+    return head + `
       <div class="card">
         <h3>Sezione da accendere</h3>
         <p class="card-sub">La sezione è pronta nel portale, ma va accesa una volta
@@ -1824,6 +1959,11 @@ function viewTechnicalBooks() {
         Finché non è attiva, il resto del portale funziona normalmente.</p>
       </div>`;
   }
+  return head + viewBookSearch();
+}
+
+function viewBookSearch() {
+  const admin = canEdit(); // admin o gestore
   const bookOptions = [
     `<option value="tutti" ${state.bookSearchBookId === "tutti" ? "selected" : ""}>Tutti i libri</option>`,
     ...state.books.map((b) =>
@@ -1866,6 +2006,7 @@ function viewTechnicalBooks() {
             : ""))}
     </div>`;
 }
+
 
 function isDocumentsTableMissing(error) {
   const text = `${error && error.code ? error.code : ""} ${error && error.message ? error.message : ""}`;
@@ -6058,7 +6199,7 @@ function clampBookPage(page, pageCount) {
   return Math.min(Math.max(1, n), Math.max(1, pageCount || 1));
 }
 
-async function openBookViewer(bookId, page = 1, query = "") {
+async function openBookViewer(bookId, page = 1, query = "", objectRange = null) {
   const book = bookById(bookId);
   if (!book || !book.file_path) { toast("Nessun file allegato a questo libro tecnico.", "error"); return; }
   destroyBookViewer();
@@ -6067,11 +6208,12 @@ async function openBookViewer(bookId, page = 1, query = "") {
     book, pdf: null, task: null, renderTask: null,
     page: startPage, pageCount: book.page_count || 0,
     zoom: 1, query: String(query || ""), renderSeq: 0, signedUrl: "",
+    objectRange: objectRange && objectRange.end >= objectRange.start ? objectRange : null,
   };
   openModal(`
     <div class="pdf-viewer">
       <div class="pdf-viewer-head">
-        <div class="pdf-viewer-title">📖 ${esc(book.title || book.file_name || "Libro tecnico")}</div>
+        <div class="pdf-viewer-title">📖 ${esc(bookViewer.objectRange ? bookViewer.objectRange.title : (book.title || book.file_name || "Libro tecnico"))}${bookViewer.objectRange ? ` <span class="pdf-viewer-range">pagine ${bookViewer.objectRange.start}–${bookViewer.objectRange.end}</span>` : ""}</div>
         <button class="btn btn-ghost btn-sm" type="button" data-action="close-modal">✕ Chiudi</button>
       </div>
       <div class="pdf-viewer-bar">
@@ -6226,6 +6368,10 @@ async function renderBookPage() {
 function goToBookPage(page) {
   if (!bookViewer || !bookViewer.pdf) return;
   bookViewer.page = clampBookPage(page, bookViewer.pageCount);
+  if (bookViewer.objectRange) {
+    bookViewer.page = Math.min(Math.max(bookViewer.page, bookViewer.objectRange.start),
+                               bookViewer.objectRange.end);
+  }
   renderBookPage().catch((error) => toast(friendlyError(error), "error"));
 }
 
@@ -7065,6 +7211,21 @@ if (typeof document !== "undefined") {
       case "delete-book":
         if (canEdit()) await deleteBook(el.dataset.id);
         break;
+      case "book-tab":
+        state.bookTab = el.dataset.tab === "libro" ? "libro" : "oggetti";
+        renderApp();
+        break;
+      case "open-book-object": {
+        const obj = bookObjects()[Number(el.dataset.index)];
+        const mainBook = mainTechnicalBook();
+        if (!obj) break;
+        if (!mainBook) {
+          toast("Il libro tecnico non è ancora caricato nel portale: caricalo nella scheda «Libro e ricerca».", "error");
+          break;
+        }
+        await openBookViewer(mainBook.id, obj.start, "", obj);
+        break;
+      }
       case "book-search-run":
         await runBookSearch();
         break;
@@ -7133,6 +7294,9 @@ if (typeof document !== "undefined") {
     } else if (event.target.id === "ttpcp-search") {
       state.ttpcpSearch = event.target.value;
       refreshTtpсpResults();
+    } else if (event.target.id === "book-object-search") {
+      state.bookObjectSearch = event.target.value;
+      refreshBookObjects();
     } else if (event.target.id === "book-search") {
       state.bookSearch = event.target.value;
       clearTimeout(state._bookSearchTimer);
@@ -7240,6 +7404,13 @@ if (typeof document !== "undefined") {
       el.value = "";
     } else if (el.id === "book-file") {
       if (canEdit()) handleBookFile(el.files[0]);
+    } else if (el.id === "book-object-category") {
+      state.bookObjectCategory = el.value;
+      state.bookObjectChapter = "tutti";
+      renderApp();
+    } else if (el.id === "book-object-chapter") {
+      state.bookObjectChapter = el.value;
+      refreshBookObjects();
     } else if (el.id === "book-search-book") {
       state.bookSearchBookId = el.value;
       if (state.bookSearch.trim()) await runBookSearch();
