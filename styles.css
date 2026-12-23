@@ -993,9 +993,9 @@ table.list tr.row-inactive td { color: var(--muted); }
 @media(max-width:720px){
   .app-shell{padding:0}
   .app-shell .page{padding:16px 12px 118px}
-  .side-nav{display:none}
+  .side-nav{display:none !important}
   .bottom-nav{position:fixed;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));
-    z-index:60;display:flex;gap:4px;padding:7px;background:rgba(35,35,35,.95);
+    z-index:60;display:flex !important;gap:4px;padding:7px;background:rgba(35,35,35,.95);
     border-radius:22px;box-shadow:0 14px 34px rgba(0,0,0,.35);backdrop-filter:blur(8px)}
   .bottom-nav-item{position:relative;flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;
     justify-content:center;gap:2px;border:0;background:none;color:rgba(255,255,255,.72);
